@@ -17,13 +17,15 @@ def build(con):
     for r in con.execute("SELECT video_id, tag FROM tags"): tags.setdefault(r["video_id"], []).append(r["tag"])
     for r in con.execute("SELECT video_id, name FROM people"): people.setdefault(r["video_id"], []).append(r["name"])
     out, seen = [], set()
+    from report import no_script_ids
+    no_script = no_script_ids()
     for v in con.execute("SELECT * FROM videos WHERE status='done' ORDER BY COALESCE(upload_date, processed_date) DESC"):
         vid = v["id"]; seen.add(vid)
         out.append({"i": vid, "t": v["title"] or "", "c": v["channel"] or "", "d": v["upload_date"] or v["processed_date"] or "",
                     "g": f"{v['category'] or ''} {v['subtag'] or ''}".strip(), "p": v["run_id"] or v["processed_date"],
                     "o": v["one_liner"] or "",
                     "k": " ".join([_list(v["keywords"]), _list(v["extra_tags"]), " ".join(tags.get(vid, [])), " ".join(people.get(vid, []))]),
-                    "s": v["summary"] or ""})
+                    "s": v["summary"] or "", "ns": int(vid in no_script)})
     for b in con.execute("SELECT video_id, title FROM backlog"):                 # 재생목록에는 있지만 아직 분석 전
         if b["video_id"] not in seen: seen.add(b["video_id"]); out.append({"i": b["video_id"], "t": b["title"] or "", "w": 1})
     (R.OUT / "search_index.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -68,7 +70,7 @@ function render(){
   r.items.slice(0,limit).forEach(function(x){
     var box=el('div','sr'),h=el('div');var yt='https://www.youtube.com/watch?v='+x.i;
     if(x.w){h.appendChild(link(x.t||x.i,yt,true));h.appendChild(el('span','meta',' · 아직 분석 전(재생목록에만 있음)'));box.appendChild(h)}
-    else{h.appendChild(link(x.t,x.p+'.html#v-'+x.i));box.appendChild(h);
+    else{if(x.ns)h.appendChild(el('span','nosc','NO SCRIPT'));h.appendChild(link(x.t,x.p+'.html#v-'+x.i));box.appendChild(h);
       var m=el('div','meta',[x.c,x.d,x.g].filter(Boolean).join(' · ')+' · ');m.appendChild(link('YouTube ›',yt,true));box.appendChild(m);
       if(x.o)box.appendChild(el('div','so',x.o))}
     out.appendChild(box)});

@@ -48,8 +48,9 @@ def macro_block(con, day=None):
 
 def _vlink(c):
     if not c["video_id"]: return "✍️ 직접 등록"
+    from report import nosc
     d = c["processed_date"]
-    return f"<a href='{d}.html#v-{e(c['video_id'])}'>{e((c['title'] or '')[:46])}</a>" if d else e((c["title"] or "")[:46])
+    return nosc(c["video_id"]) + (f"<a href='{d}.html#v-{e(c['video_id'])}'>{e((c['title'] or '')[:46])}</a>" if d else e((c["title"] or "")[:46]))
 
 LIGHT = {"confirmed": ("🟢", "예상 적중"), "partial": ("🟡", "부분 적중"), "refuted": ("🔴", "예상 빗나감"),
          "unknown": ("⚪", "판단 불가")}

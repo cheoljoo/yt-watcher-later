@@ -261,12 +261,16 @@ def _head(text, n=110):
 OP_ROWS = ("""SELECT * FROM (SELECT o.*, v.title, v.channel, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS page FROM opinions o JOIN videos v ON v.id=o.video_id
               UNION ALL SELECT o.*, r.title, r.source AS channel, '부자들' AS category, r.topic AS subtag, 'rich' AS page FROM opinions o JOIN rich_ideas r ON 'rich:'||r.id=o.video_id) """)
 
+def _nosc(vid):
+    from report import nosc
+    return nosc(vid)
+
 def _item(r, filt=True, tag="", oa_on=False):
     """의견 한 항목(접힌 details). filt=True 이면 목록 페이지용 필터 속성과 hidden 을 붙인다."""
     has = bool(r["ai_reply"])
     attrs = (f" hidden data-ai={1 if has else 0} data-d='{e((r['my_at'] or '0000')[:10])}' data-c='{e(r['category'] or '기타')}' data-s='{e((r['category'] or '기타') + '/' + (r['subtag'] or '기타'))}'") if filt else ""
     return (f"<details class=oi{attrs}>"
-            f"<summary><b class=t><span class=no></span>{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{e((r['my_at'] or '')[:10])}</span>"
+            f"<summary><b class=t><span class=no></span>{_nosc(r['video_id'])}{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{e((r['my_at'] or '')[:10])}</span>"
             f"<div class=cl>💬 {e(_head(r['my_opinion']))}</div>" + (f"<div class='cl ai'>🤖 {e(_head(r['ai_reply']))}</div>" if has else "") + "</summary>"
             f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · 내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{('rich.html#r-' + e(r['video_id'][5:])) if r['video_id'].startswith('rich:') else (e(r['page']) + '.html#v-' + e(r['video_id']))}'>{'부자들 항목으로' if r['video_id'].startswith('rich:') else '영상 카드로'} 가기 ›</a></div>"
             f"<p><b>💬 나의 의견</b></p><div class=op-my style='white-space:pre-wrap'>{e(r['my_opinion'])}</div>"

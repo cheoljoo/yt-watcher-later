@@ -19,7 +19,7 @@ main{max-width:860px;margin:0 auto;padding:24px 16px 64px}h1{font-size:22px}h2{f
 a{color:var(--ac)}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px 18px;margin:16px 0}
 .card h3{margin:0 0 4px;font-size:17px}.meta{color:var(--mu);font-size:13px}.chip{display:inline-block;background:var(--chip);border-radius:99px;padding:1px 10px;margin:2px 4px 2px 0;font-size:12.5px}
 .chip.cat{font-weight:600}table{border-collapse:collapse;width:100%;font-size:13.5px}td,th{border-top:1px solid var(--bd);padding:5px 8px;text-align:left;vertical-align:top}
-main{counter-reset:vc}section.vc>h3::before{counter-increment:vc;content:"#" counter(vc) "  ";color:var(--ac);font-weight:700}table.num{counter-reset:n}table.num tr+tr>td:first-child::before{counter-increment:n;content:counter(n) ". ";font-weight:700;color:var(--ac)}ul{margin:4px 0;padding-left:20px}.cat-h{font-size:19px;margin:34px 0 4px;padding-bottom:4px;border-bottom:2px solid var(--ac);color:var(--fg)}.sub-h{font-size:15px;margin:20px 0 -4px;color:var(--ac)}.due{border-left:4px solid #d9822b}.st-pending{color:#b86e00}.st-confirmed{color:#1a8a4a}.st-refuted{color:#c0392b}"""
+main{counter-reset:vc}section.vc>h3::before{counter-increment:vc;content:"#" counter(vc) "  ";color:var(--ac);font-weight:700}table.num{counter-reset:n}table.num tr+tr>td:first-child::before{counter-increment:n;content:counter(n) ". ";font-weight:700;color:var(--ac)}ul{margin:4px 0;padding-left:20px}.cat-h{font-size:19px;margin:34px 0 4px;padding-bottom:4px;border-bottom:2px solid var(--ac);color:var(--fg)}.sub-h{font-size:15px;margin:20px 0 -4px;color:var(--ac)}.due{border-left:4px solid #d9822b}.st-pending{color:#b86e00}.st-confirmed{color:#1a8a4a}.st-refuted{color:#c0392b}.nosc{display:inline-block;background:#c92a2a;color:#fff;border-radius:99px;padding:0 9px;margin-right:6px;font-size:11.5px;font-weight:700;line-height:1.7;vertical-align:middle;white-space:nowrap}"""
 
 def L(s):
     try: return json.loads(s) if s else []
@@ -33,6 +33,8 @@ FLOAT = """<style>.fl{position:fixed;right:12px;bottom:18px;z-index:50;display:f
 <button type=button title='맨 뒤(아래)로' aria-label='맨 뒤로' onclick="window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'})">⏬</button></div>"""
 
 def page(title, body, icon="▶️"):
+    global _NOSC
+    _NOSC = None
     return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
 
 def llm_note(llm):
@@ -68,6 +70,19 @@ def write_article(key, title, body, icon, con=None, *, llm, code):
     OUT.mkdir(exist_ok=True)
     (OUT / f"{key}.html").write_text(page(title, llm_note(llm) + code_note(code) + body + comments.block(key, con), icon), encoding="utf-8")
 
+# 자막(스크립트)을 확보하지 못한 영상 — 제목 앞에 NO SCRIPT 배지를 붙인다. '날짜·주제별 보기'의 Script 실패와 같은 기준.
+_NOSC = None
+NOSC_BADGE = "<span class=nosc title='자막을 확보하지 못해 제목·설명·댓글만으로 분석'>NO SCRIPT</span>"
+
+def no_script_ids():
+    global _NOSC
+    if _NOSC is None:
+        _NOSC = {r[0] for r in D.connect().execute("SELECT id FROM videos WHERE status='done' AND COALESCE(transcript_status, CASE WHEN COALESCE(transcript,'')<>'' THEN 'ok' ELSE 'none' END)<>'ok'")}
+    return _NOSC
+
+def nosc(vid):
+    return NOSC_BADGE if vid in no_script_ids() else ""
+
 def dur(s): return f"{s//3600}:{s%3600//60:02d}:{s%60:02d}" if s and s >= 3600 else (f"{s//60}:{s%60:02d}" if s else "-")
 def num(n): return f"{n:,}" if isinstance(n, int) else "-"
 
@@ -77,7 +92,7 @@ def checks_table(rows, with_video=False):
     for c in rows:
         res = f"<span class=st-{c['status']}>{ST_ICON.get(c['status'], '')} {e(c['status'])}</span>"
         if c["checked_at"]: res += f" ({e(c['checked_at'])})<br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> {e(c['reason'] or '')}"
-        vid = f"<br><span class=meta>{e((c['title'] or '')[:40])}</span>" if with_video else ""
+        vid = f"<br>{nosc(c['video_id'])}<span class=meta>{e((c['title'] or '')[:40])}</span>" if with_video else ""
         h += f"<tr><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"
     return h + "</table>"
 
@@ -103,7 +118,7 @@ def card(con, v):
     ppl = con.execute("SELECT name,role FROM people WHERE video_id=?", (vid,)).fetchall()
     lks = con.execute("SELECT url,kind,context FROM links WHERE video_id=?", (vid,)).fetchall()
     chk = con.execute("SELECT * FROM checks WHERE video_id=? ORDER BY check_date", (vid,)).fetchall()
-    h = f"<section class='card vc' id='v-{vid}'><h3><a href='{e(v['url'])}'>{e(v['title'])}</a></h3>"
+    h = f"<section class='card vc' id='v-{vid}'><h3>{nosc(vid)}<a href='{e(v['url'])}'>{e(v['title'])}</a></h3>"
     h += f"<div class=meta>👤 {e(v['owner'] or '-')} 님이 저장 · 📺 <a href='{e(v['channel_url'] or '#')}'>{e(v['channel'] or '')}</a> · 업로드 {e(v['upload_date'] or '-')} · {dur(v['duration_sec'])} · 조회 {num(v['view_count'])} · 👍 {num(v['like_count'])} · 댓글 {num(v['comment_count'])}"
     h += f" · 본 날짜 {e(v['watched_at'] or '미기록')}"
     h += f" · 🤖 {e(v['engine'] or 'claude')} · {e(v['model'] or '-')}</div>"

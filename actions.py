@@ -66,6 +66,7 @@ def rows(con):
     return sorted(out, key=lambda r: r["on_at"] or "", reverse=True)
 
 def _item(r):
+    import report as R
     vid, op, done = r["video_id"], r["kind"] == "opinion", bool(r["done"])
     cat, sub = r["category"] or "기타", r["subtag"] or "기타"
     if vid.startswith("rich:"): link = f"<a href='rich.html#r-{e(vid[5:])}'>부자들 항목으로 가기 ›</a>"
@@ -76,7 +77,7 @@ def _item(r):
                       else "<div class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</div>"))
     else: content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
     return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
-            f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span><b><span class=no></span>{e(r['title'])}</b>"
+            f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span>{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
             f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
             + (f" · 처리완료 {e((r['done_at'] or '')[:10])}" if done else "") + f" · {link}</div>{content}"
             f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요'>{e(r['comment'] or '')}</textarea>"

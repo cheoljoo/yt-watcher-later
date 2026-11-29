@@ -8,7 +8,11 @@ TOP = 30
 
 def bar(n, mx): return f"<span style='display:inline-block;height:.7em;width:{max(2, int(120 * n / mx)) if mx else 2}px;background:#4c8bf5;border-radius:3px;vertical-align:middle'></span>"
 def hm(sec): return f"{sec // 3600}시간 {sec % 3600 // 60}분" if sec >= 3600 else f"{sec // 60}분"
-def link(v): return f"<a href='{e(v['page'])}.html#v-{e(v['id'])}'>{e((v['title'] or '')[:50])}</a>"
+def _nosc(vid):
+    from report import nosc
+    return nosc(vid)
+
+def link(v): return _nosc(v['id']) + f"<a href='{e(v['page'])}.html#v-{e(v['id'])}'>{e((v['title'] or '')[:50])}</a>"
 
 def build(con):
     vs = [dict(r, page=r["run_id"] or r["processed_date"]) for r in con.execute(

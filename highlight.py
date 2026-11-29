@@ -93,9 +93,13 @@ def submit(vid, file):
 
 def ul(items): return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in items) + "</ul>" if items else "<p class=meta>없음</p>"
 
+def _nosc(vid):
+    from report import nosc
+    return nosc(vid)
+
 def card(r, n=None, earlier=None):
     a = json.loads(r["analysis_json"]); b = a.get("business") or {}
-    h = f"<section class=card id='h-{e(r['video_id'])}'><h3>{('#' + str(n) + ' ') if n else ''}⭐ <a href='{e(r['url'])}'>{e(r['title'])}</a></h3>"
+    h = f"<section class=card id='h-{e(r['video_id'])}'><h3>{('#' + str(n) + ' ') if n else ''}⭐ {_nosc(r['video_id'])}<a href='{e(r['url'])}'>{e(r['title'])}</a></h3>"
     h += (f"<div class=meta>📺 <a href='{e(r['channel_url'] or '#')}'>{e(r['channel'] or '')}</a> · 업로드 {e(r['upload_date'] or '-')} · "
           f"{(r['duration_sec'] or 0) // 60}분 · 조회 {r['view_count']:,} · 담은 시각 {e((r['added_at'] or '').replace('T', ' '))} · 🤖 {e(r['engine'])} · {e(r['model'])}</div>"
           if r["view_count"] is not None else "")
@@ -122,7 +126,7 @@ def basic_card(con, vid, n=None):
     """별표만 달고 상세 분석(highlights)은 아직 없는 영상 — 일일 리포트에 있는 요약 정보만 보여준다."""
     v = con.execute("SELECT * FROM videos WHERE id=?", (vid,)).fetchone()
     if not v: return ""
-    h = f"<section class=card id='h-{e(vid)}'><h3>{('#' + str(n) + ' ') if n else ''}⭐ <a href='{e(v['url'] or 'https://www.youtube.com/watch?v=' + vid)}'>{e(v['title'] or vid)}</a></h3>"
+    h = f"<section class=card id='h-{e(vid)}'><h3>{('#' + str(n) + ' ') if n else ''}⭐ {_nosc(vid)}<a href='{e(v['url'] or 'https://www.youtube.com/watch?v=' + vid)}'>{e(v['title'] or vid)}</a></h3>"
     h += f"<div class=meta>📺 <a href='{e(v['channel_url'] or '#')}'>{e(v['channel'] or '')}</a> · 업로드 {e(v['upload_date'] or '-')}</div>"
     if v["one_liner"]: h += f"<p><b>{e(v['one_liner'])}</b></p>"
     try: pts = json.loads(v["summary"] or "[]")
@@ -170,7 +174,7 @@ def build(con=None):
                           WHERE s.on_flag=1 ORDER BY s.on_at DESC""").fetchall()
     import listfilter as LF
     attr = lambda r: LF.item(r["on_at"], topic=LF.topic_values(r["category"], r["subtag"]), detail="yes" if r["analysis_json"] else "no")
-    nav = "".join(f"<a{attr(r)} href='#h-{e(r['video_id'])}'>{e(r['title'] or r['v_title'] or r['video_id'])}<small>{e(r['channel'] or r['v_channel'] or '')} · 별표 {e((r['on_at'] or '')[:10])}{'' if r['analysis_json'] else ' · 상세 분석 없음'}</small></a>" for r in rows)
+    nav = "".join(f"<a{attr(r)} href='#h-{e(r['video_id'])}'>{_nosc(r['video_id'])}{e(r['title'] or r['v_title'] or r['video_id'])}<small>{e(r['channel'] or r['v_channel'] or '')} · 별표 {e((r['on_at'] or '')[:10])}{'' if r['analysis_json'] else ' · 상세 분석 없음'}</small></a>" for r in rows)
     filt = LF.bar([("topic", "🏷️ 주제", LF.topics([(r["category"], r["subtag"]) for r in rows], R.CAT_ORDER, R.CAT_ICON)),
                    ("detail", "🔍 상세 분석", [("yes", "있는 것"), ("no", "없는 것")])], date_label="별표한 기간", per=None)
     body = (f"<style>{LAYOUT_CSS}</style><h1>⭐ 제일 인상 깊었던 영상</h1><p class=meta>리포트 카드의 ⭐ 버튼으로 고른 영상 모음(상세 분석이 있으면 아주 상세히) · {len(rows)}개 · 왼쪽에서 고르면 오른쪽에 내용이 나옵니다 · <a href='index.html'>🏠 홈</a> · "

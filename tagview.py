@@ -59,7 +59,7 @@ function render(){
  (allChips||q?keys:keys.slice(0,40)).forEach(function(k){box.appendChild(btn(N[k]+' '+count[k],sel.t.indexOf(k)>=0,function(){toggle(k)}))});
  if(!q&&keys.length>40)box.appendChild(btn(allChips?'접기':'태그 '+(keys.length-40)+'개 더 보기',false,function(){allChips=!allChips;render()}));
  var out=document.getElementById('tv-list');out.textContent='';
- list.slice(from,to).forEach(function(v){var row=el('div','vi'),a=el('a',null,v.title);a.href=v.href;row.appendChild(a);
+ list.slice(from,to).forEach(function(v){var row=el('div','vi'),a=el('a',null,v.title);a.href=v.href;if(v.ns)row.appendChild(el('span','nosc','NO SCRIPT'));row.appendChild(a);
   row.appendChild(el('div','meta',[v.d&&'업로드 '+v.d,v.p&&'처리 '+v.p.slice(0,10),v.ch,v.c+' / '+v.s].filter(Boolean).join(' · ')));if(v.one)row.appendChild(el('div',null,v.one));
   var ch=el('div','chips');v.k.forEach(function(k){ch.appendChild(btn(N[k],sel.t.indexOf(k)>=0,function(){toggle(k)}))});row.appendChild(ch);out.appendChild(row)});
  pager('pg-top',pages);pager('pg-bot',pages);
@@ -88,6 +88,8 @@ def collect(con):
         for _, t in items: spelled[key(t)][t] += 1
     names = {k: c.most_common(1)[0][0] for k, c in spelled.items()}
     videos = []
+    from report import no_script_ids
+    no_script = no_script_ids()
     for v in con.execute("""SELECT id, title, channel, category, subtag, one_liner, upload_date, COALESCE(run_id, processed_date) AS run, COALESCE(processed_at, processed_date, '') AS done_at FROM videos WHERE status='done'
                             ORDER BY COALESCE(upload_date,'') DESC, COALESCE(processed_at,'') DESC"""):
         c, s = v["category"] or "기타", names.get(key(v["subtag"] or ""), v["subtag"] or "기타")
@@ -95,7 +97,7 @@ def collect(con):
         all_keys = list(dict.fromkeys(k for _, k in mine))
         extra = list(dict.fromkeys(k for l, k in mine if l == 3 and k not in (key(c), key(s))))
         videos.append({"title": v["title"] or v["id"], "ch": v["channel"] or "", "c": c, "s": s, "x": extra, "k": all_keys, "one": v["one_liner"] or "",
-                       "d": v["upload_date"] or "", "p": v["done_at"], "href": f"{v['run']}.html#v-{v['id']}"})
+                       "d": v["upload_date"] or "", "p": v["done_at"], "href": f"{v['run']}.html#v-{v['id']}", "ns": int(v["id"] in no_script)})
     return videos, names
 
 
