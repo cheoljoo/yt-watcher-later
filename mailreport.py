@@ -123,6 +123,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url):
                 for r in added("analysis_runs") if r["video_id"] not in new_ids]
     opinions = [name(r["video_id"]) + (f"<div><b>나</b> {esc(r.get('my_opinion'))}</div>" if r.get("my_opinion") else "")
                 + (f"<div><b>AI</b> {esc(r.get('ai_reply'), 500)}</div>" if r.get("ai_reply") else "") for r in touched("opinions")]
+    comments = [f"<b>{esc(r.get('page'))}</b> · {esc(r.get('author'))}<div>{esc(r.get('body'))}</div>" + (f"<div><b>AI</b> {esc(r.get('ai_reply'), 500)}</div>" if r.get("ai_reply") else "") for r in touched("page_comments")]
     marks = [name(r["video_id"]) + small(f"🎯 직접 해보기 {'켬' if r.get('on_flag') else '끔'} {esc(r.get('comment'))}") for r in touched("actions")]
     marks = [m + small("✅ Action Done") if r.get("done") else m for m, r in zip(marks, touched("actions"))]
     marks += [name(r["video_id"]) + small(f"💬 의견 action {'켬' if r.get('on_flag') else '끔'}{' · ✅ Action Done' if r.get('done') else ''} {esc(r.get('comment'))}") for r in touched("opinion_actions")]
@@ -141,7 +142,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url):
     body = "".join([
         section("확인이 필요한 로그", [esc(p, 400) for p in problems]),
         section("새 영상", videos), section("다시 분석한 영상", analyses), section("서비스 서버에서 받은 입력", inputs),
-        section("의견", opinions), section("버튼(직접 해보기·의견 action·인상 깊은 영상)", marks), section("인상 깊었던 영상 추가", marked),
+        section("의견", opinions), section("페이지 댓글", comments), section("버튼(직접 해보기·의견 action·인상 깊은 영상)", marks), section("인상 깊었던 영상 추가", marked),
         section("확인 항목 판정", judged), section("새로 등록한 지표", [esc(r.get("name")) + small(esc(r.get("category"))) for r in added("indicators")]), section("소스 변경(커밋)", [esc(c) for c in commits]),
     ])
     if table:

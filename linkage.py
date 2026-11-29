@@ -226,7 +226,7 @@ def build_case(con, case):
             f"<section class=card><h3>이 사례가 묻는 것</h3><p>{e(case['question'])}</p><h3>한 줄 요약</h3><p>{e(case['summary'])}</p>{flow}"
             f"<p><b>지금 층별 상태</b> <span class=meta>🟢 보통 · 🟡 주의 · 🔴 경계 (규칙 기반)</span></p><ul class=jd>{now}</ul></section>"
             + secs + "<section class=card><h3>읽을 때 조심할 점</h3><ul>" + "".join(f"<li>{e(c)}" for c in case["cautions"]) + "</ul></section>")
-    (R.OUT / f"linkage_{case['id']}.html").write_text(R.page(case["title"], CSS + body, "🔗"), encoding="utf-8")
+    R.write_article(f"linkage_{case['id']}", case["title"], CSS + body, "🔗", con, llm=case["llm"], code=["linkage_data.py", "linkage.py"])
     return summ
 
 
@@ -234,12 +234,15 @@ def build(con):
     """목록(linkage.html) + 사례별 페이지. 사례는 linkage_data.CASES 에 계속 추가한다."""
     import report as R
     cards = ""
+    import listfilter as LF
     for n, case in enumerate(L.CASES, 1):
         summ = build_case(con, case)
         chips = " ".join(f"<span class=chip>{lk['icon']} {e(lk['title'].split(' — ')[0])} {ic}</span>" for lk, ic, _ in summ)
-        cards += (f"<section class=card><h3>사례 {n}. <a href='linkage_{case['id']}.html'>{e(case['title'])}</a></h3><p>{e(case['question'])}</p>"
-                  f"<p class=meta>{e(case['summary'])}</p><div class=flow>{chips}</div><p><a href='linkage_{case['id']}.html'>사례 보기 ›</a></p></section>")
+        cards += (f"<section class=card{LF.item(case['date'], tag=case['tags'], llm=case['llm'])}><h3>사례 {n}. <a href='linkage_{case['id']}.html'>{e(case['title'])}</a></h3><p>{e(case['question'])}</p>"
+                  f"<p class=meta>{e(case['summary'])}</p><p class=meta>📅 {e(case['date'])} · {''.join(f'<span class=chip>{e(t)}</span> ' for t in case['tags'])}· 🤖 글 작성 AI 모델: {e(case['llm'])}</p><div class=flow>{chips}</div><p><a href='linkage_{case['id']}.html'>사례 보기 ›</a></p></section>")
     body = (f"<h1>🔗 지표 연결(복합지수)</h1><p class=meta>서로 이어진 지표들을 한 묶음으로 보고, 어떻게 연결해 분석할지 정리한 사례 모음입니다 · 사례 {len(L.CASES)}개 · "
             "<a href='indicators.html'>📊 지표 대시보드</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='index.html'>🏠 홈</a></p>"
-            "<p class=meta>사례는 계속 추가됩니다. 새 사례는 <code>linkage_data.py</code> 의 <code>CASES</code> 에 (묻는 것·층별 지표·그래프·분석 순서)를 넣으면 이 목록과 홈 사이트 맵에 자동으로 나타납니다.</p>" + cards)
+            "<p class=meta>사례는 계속 추가됩니다. 새 사례는 <code>linkage_data.py</code> 의 <code>CASES</code> 에 (묻는 것·층별 지표·그래프·분석 순서)를 넣으면 이 목록과 홈 사이트 맵에 자동으로 나타납니다.</p>"
+            + LF.bar([("tag", "🏷️ 주제", LF.counted(t for c in L.CASES for t in c["tags"])), ("llm", "🤖 작성 AI", LF.counted(c["llm"] for c in L.CASES))], date_label="작성 기간")
+            + cards + LF.tail())
     (R.OUT / "linkage.html").write_text(R.page("지표 연결(복합지수)", CSS + "<style>.chip{background:var(--chip);border:1px solid var(--bd);border-radius:10px;padding:3px 9px;font-size:13px}</style>" + body, "🔗"), encoding="utf-8")

@@ -15,6 +15,9 @@ DDL = """CREATE TABLE IF NOT EXISTS research(slug TEXT PRIMARY KEY, title TEXT, 
 KEYS = ("CHANNEL", "SUMMARY", "RULES", "PHASES", "ALLOC", "CHECKLIST", "FAIR", "SIGNALS", "AVOID", "SCENARIOS", "HOWTO", "CAUTIONS", "SOURCES")
 
 
+LLM = "Claude Sonnet 5.5"          # 이 글의 설명을 쓴 AI 모델 (글을 다른 모델로 고치면 함께 갱신)
+CODE = ["kimyoungik.py", "kimyoungik_data.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
+
 def con_():
     con = D.connect(); con.executescript(DDL); return con
 
@@ -113,7 +116,7 @@ def build(con=None):
             f"<h2 class=cat-h>🛠️ 따라 하려면</h2><ol class=how>{how}</ol>"
             f"<h2 class=cat-h>⚠️ 주의할 점</h2><ul>{cau}</ul>"
             f"<h2 class=cat-h>🎬 조사한 영상</h2><details open><summary>{len(d['SOURCES'])}개</summary><div style='overflow-x:auto'><table><tr><th>업로드<th>제목과 요지</tr>{srows}</table></div></details>")
-    (R.OUT / "kimyoungik.html").write_text(R.page("김영익 교수 투자 방식", "<style>ol.how li{margin:10px 0}.chip{background:var(--chip);border-radius:6px;padding:1px 7px;font-size:12px}</style>" + body, "🎓"), encoding="utf-8")
+    R.write_article("kimyoungik", "김영익 교수 투자 방식", "<style>ol.how li{margin:10px 0}.chip{background:var(--chip);border-radius:6px;padding:1px 7px;font-size:12px}</style>" + body, "🎓", con, llm=LLM, code=CODE)
 
 
 if __name__ == "__main__":

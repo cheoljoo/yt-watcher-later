@@ -59,7 +59,7 @@ def _light(c):
     if c["status"] in LIGHT: return LIGHT[c["status"]]
     return ("🟠", "확인 필요") if c["check_date"] <= D.today() else ("⏳", "대기")
 
-def _rows(rows, done=None, filt=False):
+def _rows(rows, done=None, filt=False, attr=None):
     """확인 항목 표 — 대기/완료 모두 같은 열: 신호등, 확인일, 대상, 예상, 출처 영상, 확인한 날·결과·의견."""
     h = f"<table class=num{' id=ck' if filt else ''}><tr><th>신호<th>📅 확인일<th>🎯 대상<th>🔎 확인할 것 / 영상의 예상<th>🎬 출처 영상<th>✅ 확인한 날 · 결과 · 의견</tr>"
     for c in rows:
@@ -68,7 +68,7 @@ def _rows(rows, done=None, filt=False):
             res = f"<b>{e(c['checked_at'][:10])}</b><br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> <span class=meta>{e(c['reason'] or '')}</span>"
         else: res = "<span class=meta>아직 확인 전</span>" + (f"<br><span class=meta>{e(c['reason'])}</span>" if c["reason"] else "")
         at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}'") if filt else ""
-        h += f"<tr{at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}<td>{res}</tr>"
+        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}<td>{res}</tr>"
     return h + "</table>"
 
 SEL = "SELECT c.*, v.title, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS processed_date FROM checks c LEFT JOIN videos v ON v.id=c.video_id"
@@ -120,9 +120,15 @@ def build_checks(con):
     today = D.today()
     pend = con.execute(SEL + " WHERE c.status='pending' ORDER BY c.check_date, c.id").fetchall()
     due = [c for c in pend if c["check_date"] <= today]
-    body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>시간순(확인일 빠른 순) · 미확인 {len(pend)}개 · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
-    if due: body += f"<section class='card due'><h3>⏰ 지금 확인할 시점이 된 것 ({len(due)})</h3>{_rows(due)}</section>"
-    body += f"<section class=card><h3>🗓️ 전체 (시간순)</h3>{_rows(pend)}</section>"
+    body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b> · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
+    import listfilter as LF
+    state = lambda c: "due" if c["check_date"] <= today else "wait"
+    attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타")
+    body += LF.bar([("topic", "🏷️ 주제", LF.topics([(c["category"], c["subtag"]) for c in pend], CAT_ORDER, CAT_ICON)),
+                    ("state", "🚦 상태", [("due", "🟠 지금 확인 필요"), ("wait", "⏳ 대기")]),
+                    ("kind", "🎯 대상 종류", [(k, f"{KIND_ICON.get(k, '')} {k}") for k, _ in LF.counted(c["kind"] or "기타" for c in pend)])],
+                   date_label="확인일", ahead=True, sort=(("asc", "확인일 빠른 순"), ("desc", "확인일 늦은 순")))
+    body += f"<section class='card'>{_rows(pend, attr=attr) if pend else '<p class=meta>없습니다.</p>'}</section>" + LF.tail()
     body += _count_table(con, True)
     (OUT / "checks_pending.html").write_text(page("앞으로 확인할 것", body, "⏳"), encoding="utf-8")
     dn = con.execute(SEL + " WHERE c.status!='pending' ORDER BY c.checked_at DESC, c.id").fetchall()

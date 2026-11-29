@@ -63,7 +63,7 @@ _L1 = [
 
 
 CASES = [
-    {"id": "credit-ai", "title": "회사채 신용 경고 × 빅테크 AI 부채",
+    {"id": "credit-ai", "date": "2026-11-26", "tags": ["금리·신용", "AI·빅테크", "증시·금"], "llm": "Claude Sonnet 5.5", "title": "회사채 신용 경고 × 빅테크 AI 부채",
      "question": "빅테크의 AI 인프라 부채 급증을 회사채 시장의 경고 신호와 이어서, 증시·금에 언제 어떻게 나타날지 읽는다.",
      "summary": _S1, "cautions": _C1, "layers": _L1},
 ]

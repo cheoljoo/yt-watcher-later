@@ -6,7 +6,7 @@
 import importlib
 from html import escape as e
 
-ARTICLES = ["newbiz_solar"]
+ARTICLES = ["newbiz_solar", "newbiz_land"]
 
 # 그래프 색: 검증한 순서(파랑·주황·청록·노랑). 밝은/어두운 화면에서 각각 다른 단계를 쓴다.
 CSS = """<style>
@@ -96,15 +96,18 @@ def build():
     mods = sorted((importlib.import_module(m) for m in ARTICLES), key=lambda m: m.META["date"], reverse=True)
     nav = "<a href='index.html'>🏠 홈</a>"
     cards = ""
+    import listfilter as LF
+    attr = lambda x: LF.item(x["date"], x["slug"], tag=x["tags"], llm=x["llm"])
     for m in mods:
         meta, url = m.META, f"newbiz_{m.META['slug']}.html"
-        cards += (f"<section class=card><h3><a href='{url}'>{e(meta['title'])}</a></h3><div class=meta>{e(meta['date'])} 조사 · {''.join(f'<span class=chip>{e(t)}</span>' for t in meta['tags'])}</div>"
+        cards += (f"<section class=card{attr(meta)}><h3><a href='{url}'>{e(meta['title'])}</a></h3><div class=meta>{e(meta['date'])} 조사 · 🤖 {e(meta['llm'])} · {''.join(f'<span class=chip>{e(t)}</span>' for t in meta['tags'])}</div>"
                   f"<p>{e(meta['summary'])}</p><ul>{''.join(f'<li>{e(p)}</li>' for p in meta['points'])}</ul></section>")
         page = f"<div class=nb><p class=meta><a href='newbiz.html'>💡 New Business 목록</a> · {nav}</p>{m.body()}</div>"
-        (R.OUT / url).write_text(R.page(meta["title"], CSS + page, "💡"), encoding="utf-8")
-    table = "".join(f"<tr><td><a href='newbiz_{m.META['slug']}.html'>{e(m.META['title'])}</a></td><td>{e(m.META['verdict'])}</td><td>{e(m.META['date'])}</td></tr>" for m in mods)
-    body = (f"<div class=nb><h1>💡 New Business</h1><p class=meta>사업 아이템 조사 모음 · {len(mods)}건 · {nav}</p>"
-            f"<div class=wide><table><tr><th>아이템</th><th>한 줄 판단</th><th>조사일</th></tr>{table}</table></div>{cards}</div>")
+        R.write_article(url.removesuffix(".html"), meta["title"], CSS + page, "💡", llm=meta["llm"], code=[f"{m.__name__}.py", *meta["code"], "newbiz.py"])
+    table = "".join(f"<tr{attr(m.META)}><td><a href='newbiz_{m.META['slug']}.html'>{e(m.META['title'])}</a></td><td>{e(m.META['verdict'])}</td><td>{e(m.META['date'])}</td><td>{e(m.META['llm'])}</td></tr>" for m in mods)
+    filt = LF.bar([("tag", "🏷️ 주제", LF.counted(t for m in mods for t in m.META["tags"])), ("llm", "🤖 작성 AI", LF.counted(m.META["llm"] for m in mods))], date_label="조사 기간")
+    body = (f"<div class=nb><h1>💡 New Business</h1><p class=meta>사업 아이템 조사 모음 · {len(mods)}건 · {nav}</p>{filt}"
+            f"<div class=wide><table><tr><th>아이템</th><th>한 줄 판단</th><th>조사일</th><th>작성 AI</th></tr>{table}</table></div>{cards}{LF.tail()}</div>")
     (R.OUT / "newbiz.html").write_text(R.page("New Business", CSS + body, "💡"), encoding="utf-8")
 
 

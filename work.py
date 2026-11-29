@@ -9,21 +9,21 @@
   uv run work.py status             # all_done | more | stalled  (run_skill.sh 가 라운드 반복 여부를 판단)
   uv run work.py finish             # (LLM 없음) HTML 리포트·JSON 생성
 
-작업 단계 순서: video(영상 분석) -> enrich(지표 설명) -> map(시세 출처) -> meaning(값의 의미) -> phase(매크로 위치) -> check(확인 항목 판정) -> checkfill -> opinion -> events(날짜별 큰 일 조사, 웹 검색)
+작업 단계 순서: video(영상 분석) -> enrich(지표 설명) -> map(시세 출처) -> meaning(값의 의미) -> phase(매크로 위치) -> check(확인 항목 판정) -> checkfill -> opinion -> comment(별도 페이지 댓글 AI 응답) -> events(날짜별 큰 일 조사, 웹 검색)
 """
 import argparse, datetime, hashlib, json, pathlib, shutil, sys
 from jsonschema import Draft202012Validator
 import db as D
 import main as M
-import opinions as OP, indicators as I, autocheck as A, events as EVT, rich as RICH, report, export_json
+import opinions as OP, indicators as I, autocheck as A, events as EVT, rich as RICH, comments as CM, report, export_json
 from analyze import SCHEMA as VIDEO_SCHEMA, build_request, CATEGORIES
 import track as TRACK
 from fetcher import collect_many, write_log
 
 W = pathlib.Path("data/_work")
 COL, TASKS, INP, SCH, STATE = W / "col", W / "tasks", W / "in", W / "schema", W / "state.json"
-STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "check", "checkfill", "opinion", "events", "rich"]
-SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
+STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "check", "checkfill", "opinion", "comment", "events", "rich"]
+SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "comment": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
 MAX_TRANSCRIPT = 60000      # 자막이 이보다 길면 앞·뒤만 남김(컨텍스트 보호). 중앙값은 약 9천자.
 cfg = M.cfg
 import os
@@ -123,7 +123,15 @@ def gen_checkfill(con, st):
 def gen_opinion(con, st):
     """내 의견은 있고 AI 의견이 없는 영상 -> AI 의견 작업."""
     rows = [r for r in OP.pending(con) if r["video_id"] not in tried(st, "opinion")]
-    for ch in chunks(rows, 8): write_task("opinion", [r["video_id"] for r in ch], OP.PROMPT, "\n".join(OP.task_line(r) for r in ch))
+    for ch in chunks(rows, 3): write_task("opinion", [r["video_id"] for r in ch], OP.PROMPT, OP.tracked_line(con, ch) + "\n".join(OP.task_line(r) for r in ch))   # 의견마다 조사하므로 3개씩
+
+def gen_comment(con, st):
+    """별도 페이지 댓글 중 'AI 응답 요청'을 눌렀고 아직 답이 없는 것 — 페이지마다 묶어서(본문을 한 번만 넣는다)."""
+    by = {}
+    for r in CM.pending(con):
+        if r["id"] not in tried(st, "comment"): by.setdefault(r["page"], []).append(r)
+    for page, rows in by.items():
+        for ch in chunks(rows, CM.CHUNK): write_task("comment", [r["id"] for r in ch], CM.PROMPT, CM.task_body(page, ch))
 
 def gen_events(con, st):
     """지표 추이의 중요한 날(붉은 점·검정 점·보라 띠) 앞뒤 1주일의 큰 일 — 아직 조사하지 않은 주를 웹 검색으로 채운다(하루 최대 EVT.PER_RUN 주)."""
@@ -139,7 +147,7 @@ def gen_rich(con, st):
     if "rich" in tried(st, "rich") or not RICH.need_today(con): return
     write_task("rich", ["rich"], RICH.prompt(con), RICH.task_body(con))
 
-GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "events": gen_events, "rich": gen_rich}
+GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "comment": gen_comment, "events": gen_events, "rich": gen_rich}
 
 
 # ── 명령 ────────────────────────────────────────────────────────
@@ -244,6 +252,7 @@ def cmd_submit(a):
     elif kind == "meaning": I.apply_meaning(con, data["items"]); msg = f"의미 해설 {len(data['items'])}개"
     elif kind == "phase": I.apply_phase(con, data); msg = f"매크로 위치 {data['phase_index']}"
     elif kind == "opinion": msg = f"AI 의견 {OP.apply_ai(con, data['items'])}건"
+    elif kind == "comment": msg = f"댓글 AI 응답 {CM.apply_ai(con, data['items'])}건"
     elif kind == "checkfill": msg = f"예상 맞을 때/틀릴 때 {A.apply_fill(con, data['items'])}건"
     elif kind == "check": msg = f"자동 판정 {A.apply(con, data['items'])}건"
     elif kind == "rich": msg = f"부자들 투자 방법 {RICH.apply(con, data)}건"

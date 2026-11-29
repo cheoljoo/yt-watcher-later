@@ -167,6 +167,7 @@ PSNCS_PORT=22443
 | `stats.py` | 시청 성향 분석 페이지(`stats.html`): 많이 보는 채널·자주 나오는 인물 (DB만 사용, 리포트 생성 끝에 실행) |
 | `highlight.py` | 인상 깊은 영상 모음(`highlights.html`): 영상 카드의 ☆ 버튼으로 별표(`stars` 표)를 단 영상이 보인다. `/yt-highlight URL` 스킬이 상세 분석을 만들어 `submit` 하면 자동으로 별표가 달린다 (별표만 단 영상은 일일 리포트 요약 카드로 보임) |
 | `opinions.py` / `opinion_server.py` | 영상 카드의 '나의 의견' 칸 → 저장 서버(127.0.0.1:8650, nginx `/yt_watch_later/api/`, 토큰 `~/.config/yt-watcher-later/token`, systemd 사용자 서비스 `yt-opinion`) → `opinions`·`actions`·`opinion_actions`·`stars` 표(💬 의견·🎯 직접 해보기·💬 의견 action·⭐ 인상 깊은 영상 버튼). `actions.html`(`actions.py`)은 동영상/나의 의견 액션을 주제·종류·처리완료(Action Done)·페이지당 개수로 골라 본다. cron 이 AI 의견을 채우고 `opinions.html`(나와 AI 의견)을 만든다 |
+| `comments.py` | 별도 페이지(New Business 글·지표 연결 사례·선행지수·투자 방식) 아래의 댓글 칸. 작성자 이름을 적고 여러 개 남기며, **AI 응답 요청**을 누른 댓글만 cron(`work.py` 의 `comment` 단계)이 웹을 검색해 답한다(나의 의견에 대한 AI 의견도 같은 방식). `page_comments` 표(백업에 포함), 저장은 `opinion_server.py`(`/comment`, `/comment_ai`, `GET /comments/<페이지>`) → inbox → 개발 서버 DB. 새 글 페이지는 `report.write_article()` 로 쓰면 댓글 칸이 자동으로 붙는다(`CLAUDE.md`) |
 | `export_json.py` | DB → 사람이 읽기 좋은 JSON |
 | `check.py` | 확인 항목 결과 기록, 시청일 기록 |
 | `run_daily.sh` | cron 진입점 — 항목마다 `claude -p` 를 호출하는 방식 (중복 실행 방지) |

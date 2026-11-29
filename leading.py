@@ -16,6 +16,9 @@ START = "2000-01-01"          # 그래프·상관 계산 시작
 LAGS = list(range(-12, 13))   # 선행 시차(개월). +k = 앞 지표를 k개월 뒤로 밀어 맞춤
 
 
+LLM = "Claude Sonnet 5.5"          # 이 글의 설명을 쓴 AI 모델 (글을 다른 모델로 고치면 함께 갱신)
+CODE = ["leading.py", "leading_data.py", "leading_fetch.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
+
 def months_between(a, b): return (int(b[:4]) - int(a[:4])) * 12 + int(b[5:7]) - int(a[5:7])
 def add_m(m, k):
     t = int(m[:4]) * 12 + int(m[5:7]) - 1 + k
@@ -647,7 +650,7 @@ def build(con=None):
             f"<h2 class=cat-h>🗂️ 그래프 데이터 출처</h2><details><summary>{len(meta)}개 계열</summary><div style='overflow-x:auto'><table><tr><th>계열<th>출처<th>코드<th>기간</tr>{srcrows}</table></div>"
             f"<p class=meta>일별 값은 월평균, 주가·환율은 월 마지막 값. 수출은 한국은행 ECOS 통관 수출금액(월합계)이라 교수가 쓰는 '조업일수 감안 일평균'과는 다르다. 새로 받기: <code>{esc(S.REFRESH)}</code></p></details>"
             f"<script id=ldata type='application/json'>{json.dumps(data, ensure_ascii=False, separators=(',', ':'))}</script><script>{JS}</script>")
-    (R.OUT / "leading.html").write_text(R.page("선행지수 정리", f"<style>{CSS_X}</style>" + body, "🧭"), encoding="utf-8")
+    R.write_article("leading", "선행지수 정리", f"<style>{CSS_X}</style>" + body, "🧭", con, llm=LLM, code=CODE)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,9 @@ DDL = """CREATE TABLE IF NOT EXISTS research(slug TEXT PRIMARY KEY, title TEXT, 
 KEYS = ("CHANNEL", "PERSON", "SUMMARY", "RULES", "CALC_DEFAULT", "STATUS", "HOWTO", "CAUTIONS", "ARTICLES", "VIDEOS")
 
 
+LLM = "Claude Sonnet 5.5"          # 이 글의 설명을 쓴 AI 모델 (글을 다른 모델로 고치면 함께 갱신)
+CODE = ["seojunsik.py", "seojunsik_data.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
+
 def con_():
     con = D.connect(); con.executescript(DDL); return con
 
@@ -97,7 +100,7 @@ def build(con=None):
     css = ("<style>ol.how li{margin:10px 0}.chip{background:var(--chip);border-radius:6px;padding:1px 7px;font-size:12px;text-decoration:none;margin-right:4px}"
            ".calc{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.calc label{font-size:13px;color:var(--mu)}"
            ".calc input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;font-size:15px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--fg)}</style>")
-    (R.OUT / "seojunsik.html").write_text(R.page("서준식 교수 투자 방식", css + body, "🏛️"), encoding="utf-8")
+    R.write_article("seojunsik", "서준식 교수 투자 방식", css + body, "🏛️", con, llm=LLM, code=CODE)
 
 
 if __name__ == "__main__":

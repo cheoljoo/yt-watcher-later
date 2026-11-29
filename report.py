@@ -35,6 +35,44 @@ FLOAT = """<style>.fl{position:fixed;right:12px;bottom:18px;z-index:50;display:f
 def page(title, body, icon="▶️"):
     return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
 
+def llm_note(llm):
+    return f"<p class=meta>🤖 글 작성 AI 모델: <b>{e(llm)}</b> · 그래프·계산값은 코드가 만듭니다</p>"
+
+def _git(*args):
+    import pathlib, subprocess
+    try:
+        p = subprocess.run(["git", "-C", str(pathlib.Path(__file__).resolve().parent), *args], capture_output=True, text=True, timeout=20)
+    except Exception: return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+def code_note(files):
+    """이 페이지를 만든 코드: 파일 이름(GitHub 링크)과 그 시점의 커밋. 커밋하지 않은 수정·새 파일은 그렇다고 표시한다."""
+    import pathlib, re
+    root = pathlib.Path(__file__).resolve().parent
+    for f in files:
+        if not (root / f).is_file(): raise ValueError(f"write_article: 코드 파일이 없습니다: {f}")
+    head = _git("rev-parse", "--short", "HEAD")
+    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", _git("remote", "get-url", "origin"))
+    base = f"https://github.com/{m.group(1)}/blob/{head}/" if m and head else ""
+    items, dirty = [], False
+    for f in files:
+        changed = bool(_git("status", "--porcelain", "--", f))
+        tracked = bool(_git("ls-files", "--", f))
+        dirty |= changed
+        name = f"<code>{e(f)}</code>"
+        if base and tracked: name = f"<a href='{e(base + f)}' target=_blank rel=noopener>{name}</a>"
+        items.append(name + (" (미커밋 수정 있음)" if changed and tracked else " (아직 git 에 없음)" if changed else ""))
+    at = f" · 커밋 <code>{e(head)}</code>{' 기준 + 미커밋 수정' if dirty else ''}" if head else ""
+    return f"<p class=meta>🧮 사용한 코드: {' · '.join(items)}{at}</p>"
+
+def write_article(key, title, body, icon, con=None, *, llm, code):
+    """따로 만드는 글 페이지(reports/<key>.html)는 반드시 이 함수로 쓴다. 맨 아래에 댓글 칸이 붙고 DB 의 기존 댓글이 담긴다.
+    llm 은 본문을 실제로 쓴 AI 모델 이름, code 는 본문·계산에 쓴 파일 목록(둘 다 필수, 페이지 위에 표시).
+    댓글은 key 로 저장되므로 한 번 공개한 key 는 바꾸지 않는다."""
+    import comments
+    OUT.mkdir(exist_ok=True)
+    (OUT / f"{key}.html").write_text(page(title, llm_note(llm) + code_note(code) + body + comments.block(key, con), icon), encoding="utf-8")
+
 def dur(s): return f"{s//3600}:{s%3600//60:02d}:{s%60:02d}" if s and s >= 3600 else (f"{s//60}:{s%60:02d}" if s else "-")
 def num(n): return f"{n:,}" if isinstance(n, int) else "-"
 
@@ -158,6 +196,17 @@ FLOW_CSS = """<style>
 .smap a.n b{display:block;color:var(--ac)}.smap a.n small{color:var(--mu)}
 </style>"""
 
+SITEMAP_RECENT = 3          # 사이트 맵에서 New Business·지표 연결은 최근 것만 보여 주고 전체 개수를 적는다
+
+def _recent_subs():
+    """(New Business 하위 항목, 전체 수, 지표 연결 하위 항목, 전체 수) — 날짜 최신순, 같은 날이면 목록에 나중에 넣은 것 먼저."""
+    import importlib, linkage_data as LD, newbiz
+    metas = [importlib.import_module(m).META for m in newbiz.ARTICLES]
+    pick = lambda xs: sorted(reversed(xs), key=lambda x: x["date"], reverse=True)[:SITEMAP_RECENT]
+    nb = [(f"newbiz_{m['slug']}.html", f"└ {m['title']}", m["verdict"], True) for m in pick(metas)]
+    lk = [(f"linkage_{c['id']}.html", f"└ {c['title']}", c["question"], True) for c in pick(LD.CASES)]
+    return nb, len(metas), lk, len(LD.CASES)
+
 def how_block():
     st = [("1️⃣ 수집","재생목록 → yt-dlp<br><small>자막·메타·댓글 (fetch_list, collect, fetcher)</small>"),
           ("2️⃣ 분석","Claude/agy 가 JSON 생성<br><small>요약·분류·배울 점·사업성·확인 항목 (work.py, analyze.py)</small>"),
@@ -166,16 +215,15 @@ def how_block():
           ("5️⃣ 리포트","DB만 읽어 HTML/JSON 생성<br><small>(report.py, report_extra.py, stats.py, highlight.py)</small>"),
           ("6️⃣ 공개","reports/ → nginx<br><small>psncs.iptime.org/yt_watch_later/</small>")]
     flow = '<span class=ar>›</span>'.join(f"<div class=st><b>{a}</b>{b}</div>" for a, b in st)
-    import linkage_data as LD
-    cases = [(f"linkage_{c['id']}.html", f"└ {c['title']}", c["question"], True) for c in LD.CASES]
+    biz, n_biz, cases, n_cases = _recent_subs()
     tree = [("📊 지표", [("indicators.html", "📊 지표 대시보드", "설명·시세·의미·매크로 (AI 표기)"),
                          ("indicator_trends.html", "📉 지표 추이", "날짜별 그래프·중요한 날(주별 큰 일)·상황 설명"),
-                         ("linkage.html", "🔗 지표 연결(복합지수)", "이어진 지표를 묶어 분석하는 사례 모음(계속 추가)")] + cases +
+                         ("linkage.html", f"🔗 지표 연결(복합지수) · 전체 {n_cases}개", f"이어진 지표를 묶어 분석하는 사례 모음 · 아래는 최근 {len(cases)}개")] + cases +
                         [("leading.html", "🧭 선행지수 정리", "선행지표의 방향·투자 의견·선행 관계 그래프(시차 슬라이더)")]),
             ("🎬 투자 방식", [("seodaeri.html", "📺 서대리TV", "규칙·매매 이력 차트·따라 하는 법·지금 상태(매일 갱신)"),
                             ("kimyoungik.html", "🎓 김영익 교수", "교재+영상: 국면별 비중·점검 지표·지금 상태(매일 갱신)"),
                             ("seojunsik.html", "🏛️ 서준식 교수", "채권형 주식 계산기·자산배분 원칙·금리 기준·지금 상태")]),
-            ("💡 New Business", [("newbiz.html", "💡 New Business", "사업 아이템 조사 모음(목록·요약)"), ("newbiz_solar.html", "└ 태양광 발전 사업", "비용·수익·정부 지원·위험·ROI 계산기", True)]),
+            ("💡 New Business", [("newbiz.html", f"💡 New Business · 전체 {n_biz}개", f"사업 아이템 조사 모음(목록·요약) · 아래는 최근 {len(biz)}개")] + biz),
             ("💰 부자들", [("rich.html", "💰 부자들", "한국 부자들의 투자 방법 매일 3개(10억~100억 2 + 100억 초과~300억 1)")]),
             ("✅ 나의 확인 사항", [("checks_pending.html", "⏳ 앞으로 확인할 것", "확인 예정 항목(예상이 맞을 때/틀릴 때 포함)"),
                                ("checks_done.html", "✅ 확인한 것", "판정 결과(주제·신호·기간 선택)"),

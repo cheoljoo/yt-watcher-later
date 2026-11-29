@@ -154,21 +154,28 @@ LAYOUT_JS = """<script>
 var links=[].slice.call(document.querySelectorAll('.hl-nav a')),cards=[].slice.call(document.querySelectorAll('.hl-body section.card'));
 function show(){var id=(location.hash||'').slice(1);if(!id||!document.getElementById(id))id=cards.length?cards[0].id:'';
 cards.forEach(function(c){c.classList.toggle('on',c.id===id)});links.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});window.scrollTo(0,0)}
-window.addEventListener('hashchange',show);show()})();
+window.addEventListener('hashchange',show);show();
+document.addEventListener('lf-applied',function(){var vis=links.filter(function(a){return !a.hidden}),on=links.filter(function(a){return a.classList.contains('on')})[0];
+ if(on&&!on.hidden)return;var id=vis.length?vis[0].getAttribute('href').slice(1):'';
+ cards.forEach(function(c){c.classList.toggle('on',c.id===id)});links.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+id)});if(id)history.replaceState(null,'','#'+id)})})();
 </script>"""
 
 def build(con=None):
     import report as R
     con = con or D.connect(); R.OUT.mkdir(exist_ok=True)
     # 별표(stars.on_flag=1)가 달린 영상만 보인다. 상세 분석(highlights)이 있으면 전체 카드, 없으면 요약 카드
-    rows = con.execute("""SELECT s.video_id, s.on_at, h.url, h.title, h.channel, h.channel_url, h.upload_date, h.duration_sec, h.view_count, h.note,
+    rows = con.execute("""SELECT s.video_id, s.on_at, h.url, h.title, h.channel, h.channel_url, h.upload_date, h.duration_sec, h.view_count, h.note, v.category, v.subtag,
                           h.added_at, h.engine, h.model, h.analysis_json, v.title v_title, v.channel v_channel
                           FROM stars s LEFT JOIN highlights h ON h.video_id=s.video_id LEFT JOIN videos v ON v.id=s.video_id
                           WHERE s.on_flag=1 ORDER BY s.on_at DESC""").fetchall()
-    nav = "".join(f"<a href='#h-{e(r['video_id'])}'>{e(r['title'] or r['v_title'] or r['video_id'])}<small>{e(r['channel'] or r['v_channel'] or '')} · 별표 {e((r['on_at'] or '')[:10])}{'' if r['analysis_json'] else ' · 상세 분석 없음'}</small></a>" for r in rows)
+    import listfilter as LF
+    attr = lambda r: LF.item(r["on_at"], topic=LF.topic_values(r["category"], r["subtag"]), detail="yes" if r["analysis_json"] else "no")
+    nav = "".join(f"<a{attr(r)} href='#h-{e(r['video_id'])}'>{e(r['title'] or r['v_title'] or r['video_id'])}<small>{e(r['channel'] or r['v_channel'] or '')} · 별표 {e((r['on_at'] or '')[:10])}{'' if r['analysis_json'] else ' · 상세 분석 없음'}</small></a>" for r in rows)
+    filt = LF.bar([("topic", "🏷️ 주제", LF.topics([(r["category"], r["subtag"]) for r in rows], R.CAT_ORDER, R.CAT_ICON)),
+                   ("detail", "🔍 상세 분석", [("yes", "있는 것"), ("no", "없는 것")])], date_label="별표한 기간", per=None)
     body = (f"<style>{LAYOUT_CSS}</style><h1>⭐ 제일 인상 깊었던 영상</h1><p class=meta>리포트 카드의 ⭐ 버튼으로 고른 영상 모음(상세 분석이 있으면 아주 상세히) · {len(rows)}개 · 왼쪽에서 고르면 오른쪽에 내용이 나옵니다 · <a href='index.html'>🏠 홈</a> · "
             f"추가: Claude/agy 에서 <code>/yt-highlight URL</code></p>")
-    if rows: body += f"<div class=hl><nav class=hl-nav>{nav}</nav><div class=hl-body>{''.join((card(r, i, _earlier(con, r['video_id'])) if r['analysis_json'] else basic_card(con, r['video_id'], i)) for i, r in enumerate(rows, 1))}</div></div>{LAYOUT_JS}"
+    if rows: body += filt + f"<div class=hl><nav class=hl-nav>{nav}</nav><div class=hl-body>{''.join((card(r, i, _earlier(con, r['video_id'])) if r['analysis_json'] else basic_card(con, r['video_id'], i)) for i, r in enumerate(rows, 1))}</div></div>{LAYOUT_JS}{LF.tail()}"
     else: body += "<p class=meta>아직 없습니다.</p>"
     (R.OUT / "highlights.html").write_text(R.page("인상 깊은 영상", body, "⭐"), encoding="utf-8")
 
