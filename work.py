@@ -172,10 +172,10 @@ def cmd_collect(a):
         con.commit()
     rows = con.execute("SELECT id,url,title,wl_position,owner,playlist_name FROM videos WHERE transcript_status IN ('pending_retry','meta_only') AND transcript_retry_at<=?", (D.today(),)).fetchall()
     retry = [{"id": r["id"], "url": r["url"], "title": r["title"], "pos": r["wl_position"], "owner": r["owner"] or "cheoljoo", "playlist": r["playlist_name"]} for r in rows]
-    live_retry = {r[0] for r in con.execute("SELECT id FROM videos WHERE transcript_status='pending_retry'")}
+    week_retry = {r[0] for r in con.execute("SELECT id FROM videos WHERE transcript_status='pending_retry'")}
     for v in retry:
         for f in (M.DATA / v["id"]).glob(f"{v['id']}.*.vtt"): f.unlink()
-        if v["id"] in live_retry: (M.DATA / v["id"] / f"{v['id']}.info.json").unlink(missing_ok=True)   # 생방송은 정보도 다시, 자막 429 건은 받아 둔 정보 재사용
+        if v["id"] in week_retry: (M.DATA / v["id"] / f"{v['id']}.info.json").unlink(missing_ok=True)   # 7일 재시도는 정보도 다시(자막 목록이 바뀌었을 수 있음), 자막 429 건은 받아 둔 정보 재사용
     vids = M.load_playlists()
     done = {r[0] for r in con.execute("SELECT id FROM videos WHERE status='done'")}
     ids = {v["id"] for v in retry}
@@ -190,12 +190,17 @@ def cmd_collect(a):
         got, bad, lines = collect_many(targets, cfg)
         for vid, msg in bad.items():
             if vid not in ids: M.mark_error(con, next(v for v in targets if v["id"] == vid), msg)   # 이미 분석된 재시도 대상은 error 로 덮지 않는다
-        for v in retry:                                                  # 자막 재시도했는데 또 못 받음 -> 횟수 +1, 상한이면 포기
-            if not (got.get(v["id"]) or {}).get("transcript"):
-                con.execute("""UPDATE videos SET transcript_attempts=COALESCE(transcript_attempts,0)+1,
-                    transcript_status=CASE WHEN transcript_status='meta_only' AND COALESCE(transcript_attempts,0)+1>=? THEN 'gave_up' ELSE transcript_status END,
-                    transcript_retry_at=CASE WHEN transcript_status='meta_only' AND COALESCE(transcript_attempts,0)+1>=? THEN NULL ELSE ? END WHERE id=?""",
-                    (M.MAX_SUB_TRY, M.MAX_SUB_TRY, (datetime.date.today() + datetime.timedelta(days=1)).isoformat(), v["id"]))
+        for v in retry:                                                  # 자막 재시도 결과 정리
+            g = got.get(v["id"]) or {}
+            if g.get("transcript"): continue
+            if v["id"] in week_retry and v["id"] in got and not g.get("sub_429"):   # 7일 뒤 1회 확인에도 자막이 없으면 중단
+                con.execute("UPDATE videos SET transcript_attempts=COALESCE(transcript_attempts,0)+1, transcript_status='gave_up', transcript_retry_at=NULL WHERE id=?", (v["id"],))
+                continue
+            # 429·수집 실패는 확인하지 못한 것이라 내일 다시, 상한이면 포기
+            con.execute("""UPDATE videos SET transcript_attempts=COALESCE(transcript_attempts,0)+1,
+                transcript_status=CASE WHEN COALESCE(transcript_attempts,0)+1>=? THEN 'gave_up' ELSE transcript_status END,
+                transcript_retry_at=CASE WHEN COALESCE(transcript_attempts,0)+1>=? THEN NULL ELSE ? END WHERE id=?""",
+                (M.MAX_SUB_TRY, M.MAX_SUB_TRY, (datetime.date.today() + datetime.timedelta(days=1)).isoformat(), v["id"]))
         for vid, (old, att) in prior.items():                             # 원래 '자막 없음/포기' 였는데 이번에도 못 받았으면 원래 상태로 되돌린다(429 안내가 붙지 않게)
             if not (got.get(vid) or {}).get("transcript"):
                 con.execute("UPDATE videos SET transcript_status=?, transcript_retry_at=NULL, transcript_attempts=? WHERE id=?", (old, att + 1, vid))
@@ -205,7 +210,6 @@ def cmd_collect(a):
                 c = got[v["id"]]
                 (COL / f"{v['id']}.json").write_text(json.dumps({"v": v, "col": {"meta": c["meta"], "lang": c["lang"], "transcript": c["transcript"], "sub_429": c.get("sub_429", False)}}, ensure_ascii=False), encoding="utf-8")
         print(f"수집 성공 {len(got)} / 실패 {len(bad)} — 로그: {write_log(lines)}", flush=True)
-    con.execute("UPDATE videos SET transcript_status='gave_up', transcript_retry_at=NULL WHERE transcript_status='pending_retry' AND transcript_attempts>=2 AND transcript_retry_at<=?", (D.today(),))
     con.commit(); save_state(st)
 
 def cmd_start(a):

@@ -168,6 +168,7 @@ PSNCS_PORT=22443
 | `highlight.py` | 인상 깊은 영상 모음(`highlights.html`): 영상 카드의 ☆ 버튼으로 별표(`stars` 표)를 단 영상이 보인다. `/yt-highlight URL` 스킬이 상세 분석을 만들어 `submit` 하면 자동으로 별표가 달린다 (별표만 단 영상은 일일 리포트 요약 카드로 보임) |
 | `opinions.py` / `opinion_server.py` | 영상 카드의 '나의 의견' 칸 → 저장 서버(127.0.0.1:8650, nginx `/yt_watch_later/api/`, 토큰 `~/.config/yt-watcher-later/token`, systemd 사용자 서비스 `yt-opinion`) → `opinions`·`actions`·`opinion_actions`·`stars` 표(💬 의견·🎯 직접 해보기·💬 의견 action·⭐ 인상 깊은 영상 버튼). `actions.html`(`actions.py`)은 동영상/나의 의견 액션을 주제·종류·처리완료(Action Done)·페이지당 개수로 골라 본다. cron 이 AI 의견을 채우고 `opinions.html`(나와 AI 의견)을 만든다 |
 | `comments.py` | 별도 페이지(New Business 글·지표 연결 사례·선행지수·투자 방식) 아래의 댓글 칸. 작성자 이름을 적고 여러 개 남기며, **AI 응답 요청**을 누른 댓글만 cron(`work.py` 의 `comment` 단계)이 웹을 검색해 답한다(나의 의견에 대한 AI 의견도 같은 방식). `page_comments` 표(백업에 포함), 저장은 `opinion_server.py`(`/comment`, `/comment_ai`, `GET /comments/<페이지>`) → inbox → 개발 서버 DB. 새 글 페이지는 `report.write_article()` 로 쓰면 댓글 칸이 자동으로 붙는다(`CLAUDE.md`) |
+| `action_report.py` | 액션 페이지의 **별도 페이지 생성(LLM)** 요청을 cron(`run_skill.sh`)이 처리: 나의 의견·AI 의견·직접 해보고 느낀 점·추적 지표를 입력으로 **claude** 가 웹을 조사해 상세 보고서를 쓴다. claude 는 프로젝트의 읽기 전용 복사본(git 의 소스·문서 + reports/ 페이지, `.env`·`data/` 제외)에서 실행되어 소스를 확인하고 프로젝트 페이지 링크를 넣을 수 있다(수정은 못 함). 본문·경로는 `action_reports` 표, HTML 은 `action_reports/`(cron 이 git 에 commit·push, **공개**)·`reports/action_reports/`(DB 로 다시 만듦). 영상 카드·액션 페이지·홈에 링크. 만들어진 보고서만 모은 목록은 `action_report_list.html` |
 | `export_json.py` | DB → 사람이 읽기 좋은 JSON |
 | `check.py` | 확인 항목 결과 기록, 시청일 기록 |
 | `run_daily.sh` | cron 진입점 — 항목마다 `claude -p` 를 호출하는 방식 (중복 실행 방지) |
@@ -241,6 +242,11 @@ Apache License 2.0 — [LICENSE](LICENSE) 참고.
   - **단일 파일 100MB 제한 대응**: GitHub은 단일 파일 50MB 초과 시 경고, 100MB 초과 시 push를 차단한다. 이를 피하기 위해 `dbbackup.py`는 표 하나가 40MB를 넘으면 약 25MB 단위의 여러 조각(`<표>.s00.jsonl`, `.s01.jsonl` …)으로 자동 분할하며, 기본키 해시로 조각을 배정해 행이 늘어나도 기존 행이 제자리에 유지되도록 설계했다.
 - **향후 `.git` 크기가 문제가 될 때의 대안 (GitHub Releases)**:
   - 장기 운영으로 `.git` 히스토리 자체가 커져 부담이 되면, 비공개 백업 저장소의 **GitHub Releases**에 `latest` 태그만 유지하면서 SQLite 스냅샷(`sqlite3 ... ".backup ..."` 후 압축)을 `gh release upload latest <파일> --clobber`로 덮어쓰는 방식으로 전환하면 된다(파일당 최대 2GB, LFS 한도 미사용, 히스토리 미누적).
+
+## 자막(스크립트) 수집과 재시도
+- 언어: 한국어 → 영어 → 그 밖의 언어(사람이 단 자막, 없으면 자동 자막의 원어). 어떤 언어든 분석 결과는 한국어로 쓴다.
+- 자막을 받지 못한 영상(`pending_retry`, 생방송 여부 무관): **7일 뒤 한 번만** 다시 확인하고, 그래도 없으면 `gave_up` 으로 두고 중단한다(그 확인이 429·수집 실패로 끝나 확인 자체를 못 했으면 다음 날 다시, 총 5회까지). 그 뒤에는 `./run_skill.sh --retry-failed` 로 직접 다시 시도할 수 있다.
+- 자막이 없는 영상은 DB 에 남기고(지우면 재생목록에 있어 다시 분석된다) 제목 앞에 NO SCRIPT 배지를 붙인다.
 
 ## 자막을 못 받을 때 (YouTube 429)
 - 영상 정보(제목·설명·댓글)는 받았는데 자막 요청만 429 로 막히면 영상을 실패 처리하지 않는다. 제목·설명·댓글만으로 분석하고 `transcript_status='meta_only'` 로 표시한다(카드에 📝 '자막을 받지 못해 … 내용 정확도가 낮습니다').

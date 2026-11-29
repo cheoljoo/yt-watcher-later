@@ -10,7 +10,6 @@ import report, export_json, indicators, autocheck
 
 cfg = tomllib.loads(pathlib.Path("config.toml").read_text(encoding="utf-8"))
 DATA = pathlib.Path("data")
-LIVE = {"is_live", "was_live", "is_upcoming", "post_live"}   # 생방송 출신: 자막이 며칠 뒤에 생길 수 있음
 RETRY_DAYS = 1 * 7
 MAX_SUB_TRY = 5            # 자막 429 로 메타데이터만 분석한 영상의 자막 재시도 상한(분석 1회 + 재시도)
 
@@ -44,10 +43,9 @@ def store(con, v, col, res, model, engine="claude"):
     if col["transcript"]: st, ra = "ok", None
     elif col.get("sub_429"):                                   # 자막을 YouTube 429 로 못 받음: 메타데이터만으로 분석, 내일부터 자막 재시도
         st, ra = ("meta_only", (datetime.date.today() + datetime.timedelta(days=1)).isoformat()) if att < MAX_SUB_TRY else ("gave_up", None)
-    elif m["live_status"] in LIVE and att < 2:
+    elif att < 2:                                              # 생방송이든 아니든 자막이 없으면 7일 뒤 한 번 다시 확인
         st, ra = "pending_retry", (datetime.date.today() + datetime.timedelta(days=RETRY_DAYS)).isoformat()
-    elif m["live_status"] in LIVE: st, ra = "gave_up", None
-    else: st, ra = "none", None
+    else: st, ra = "gave_up", None                             # 그래도 없으면 중단
     con.execute("UPDATE videos SET transcript=?, transcript_status=?, transcript_retry_at=?, transcript_attempts=? WHERE id=?",
                 (col["transcript"], st, ra, att, vid))
     for t in ("people", "links", "tags"):
@@ -104,11 +102,11 @@ def run_pipeline(con, targets, refresh=False):
     return n
 
 def retry_pending(con):
-    """생방송 출신인데 스크립트가 없던 영상을 7일 뒤 1회 재시도. 그래도 없으면 포기(gave_up)."""
+    """스크립트가 없던 영상을 7일 뒤 1회 재시도. 그래도 없으면 포기(gave_up)."""
     rows = con.execute("SELECT id,url,title,wl_position,owner,playlist_name FROM videos WHERE transcript_status='pending_retry' AND transcript_retry_at<=?", (D.today(),)).fetchall()
     ts = [{"id": r["id"], "url": r["url"], "title": r["title"], "pos": r["wl_position"], "owner": r["owner"] or "cheoljoo", "playlist": r["playlist_name"]} for r in rows]
     if not ts: return
-    print(f"[재시도] 생방송 스크립트 재확인 {len(ts)}개", flush=True)
+    print(f"[재시도] 스크립트 재확인 {len(ts)}개", flush=True)
     run_pipeline(con, ts, refresh=True)
     con.execute("UPDATE videos SET transcript_status='gave_up', transcript_retry_at=NULL WHERE transcript_status='pending_retry' AND transcript_attempts>=2 AND transcript_retry_at<=?", (D.today(),))
     con.commit()

@@ -213,7 +213,8 @@ def box(con, vid, extras=True):
         h += f"<textarea placeholder='이 영상에 대한 내 생각을 적고 저장을 누르세요 (AI 의견은 다음 새벽에 달립니다)'>{e(my)}</textarea><button type=button class=op-save>저장</button> <span class='op-msg meta'></span>"
         if my: h += "<div class=meta>AI 의견 대기 중 — 다음 새벽 실행에서 달립니다. 그 전까지는 수정할 수 있습니다.</div>"
     h += "</div>" + oa_button(vid, bool(_marked(con, "opinion_actions", vid))) + "</div>"
-    return row + h
+    import action_report as AR
+    return AR.card_link(con, vid) + row + h
 
 def oa_button(vid, on):
     """💬 의견 action 버튼(영상 카드, 홈·나와 AI 의견 목록에서 같이 씀). 동작은 OP_JS."""

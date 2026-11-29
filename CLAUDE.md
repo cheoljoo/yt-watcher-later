@@ -10,6 +10,8 @@ New Business·지표 연결·투자 방식 정리처럼 내용이 git 의 코드
 4. 목록의 선택 칸(주제·기간·작성 AI)은 `listfilter.py` 가 만든다. 글에는 `tags` 를 넣는다(`META['tags']`, 사례의 `"tags"`).
 5. New Business 글(`newbiz.ARTICLES`, `META['llm']`, `META['code']`=글 파일 밖의 계산 파일)과 지표 연결 사례(`linkage_data.CASES`, `"llm"`)는 목록에 추가하면 위 항목이 자동으로 된다.
 
+액션 보고서(`action_report.py`)는 `action_reports/` 에 만들고 git 에 자동 commit·push 한다(사용자 결정: 저장소가 공개이고 의견·느낀 점이 함께 공개됨을 알고 있음). 그 밖의 의견·댓글·DB 내용은 git 에 올리지 않는다.
+
 목록 페이지와 DB 로 만드는 페이지(영상 카드·지표·확인 항목·부자들 등)에는 댓글 칸을 붙이지 않는다.
 
 ## 사용자 입력을 새로 추가할 때

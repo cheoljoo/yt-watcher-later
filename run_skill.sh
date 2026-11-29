@@ -55,6 +55,8 @@ for i in $(seq 1 "$ROUNDS"); do
   uv run work.py status && continue        # more -> 다음 라운드
   break                                    # all_done 또는 stalled(진전 없음: 사용량 한도 등)
 done
+# 액션 보고서(별도 페이지 생성(LLM) 요청분): 이 단계는 --agy 실행이어도 항상 claude 가 작성한다. AI 의견이 달린 뒤, 리포트를 만들기 전에.
+if [ "$FINISH" = 1 ] && [ "$RETRY" = 0 ]; then uv run action_report.py run || echo "액션 보고서 단계 실패(계속)"; fi
 [ "$FINISH" = 1 ] && uv run work.py finish
 # DB 백업: 덤프 → README/HISTORY 갱신 → ~/yt-watcher-later-backup 에 commit·push (실패해도 실행 결과에는 영향 없음)
 [ "$FINISH" = 1 ] && { uv run dbbackup.py sync || echo "DB 백업 sync 실패(다음 실행 때 함께 push)"; }   # 개발 서버의 push 가 곧 서비스 서버에 전달되는 내용(서비스 서버는 pull 만)

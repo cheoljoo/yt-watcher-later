@@ -125,7 +125,7 @@ def card(con, v):
     for d in con.execute("SELECT owner,playlist_name,seen_at FROM dup_seen WHERE video_id=?", (vid,)):
         h += f"<div class=meta>♻️ {e(d['owner'])} 님의 {e(d['playlist_name'] or '')} 에도 저장됨 (발견 {e((d['seen_at'] or '')[:10])}) — 이미 분석해서 다시 하지 않았습니다</div>"
     ts = v["transcript_status"]
-    if ts == "pending_retry": h += f"<div class=meta>⚠ 스크립트 없음(생방송) — {e(v['transcript_retry_at'])} 재시도 예정. 현재 분석은 제목·설명·댓글 기반</div>"
+    if ts == "pending_retry": h += f"<div class=meta>⚠ 스크립트 없음 — {e(v['transcript_retry_at'])} 재시도 예정. 현재 분석은 제목·설명·댓글 기반</div>"
     elif ts == "meta_only": h += f"<div class=meta style='color:#e8590c'>📝 <b>자막을 받지 못해(YouTube 429) 제목·설명·댓글만으로 분석했습니다 — 내용 정확도가 낮습니다.</b> 자막은 {e(v['transcript_retry_at'] or '')} 이후 다시 받아 보고, 받으면 다시 분석합니다 (시도 {v['transcript_attempts'] or 1}/5)</div>"
     elif ts == "gave_up": h += "<div class=meta style='color:#e8590c'>📝 <b>자막 확보 실패(재시도 후 포기)</b> — 분석은 제목·설명·댓글 기반이라 내용 정확도가 낮습니다</div>"
     elif ts == "none": h += "<div class=meta>⚠ 스크립트 없음. 분석은 제목·설명·댓글 기반</div>"
@@ -239,6 +239,7 @@ def how_block():
                                ("checks_done.html", "✅ 확인한 것", "판정 결과(주제·신호·기간 선택)"),
                                ("opinions.html", "💬 나와 AI 의견", "내가 남긴 의견과 AI 의견"),
                                ("actions.html", "🎯 액션", "직접 해봐야 할 것(동영상·나의 의견)과 처리완료"),
+                               ("action_report_list.html", "📑 액션 보고서", "액션에서 요청해 AI 가 조사·작성한 별도 보고서 모음", True),
                                ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세")]),
             ("📈 나의 성향", [("stats.html", "📈 시청 성향", "많이 보는 채널·인물(주제별 TOP30)"),
                             ("stats_channels.html", "📺 모든 채널", "시청한 모든 채널")]),
@@ -257,6 +258,7 @@ def how_block():
 
 def build_all(con):
     OUT.mkdir(exist_ok=True)
+    import action_report; action_report.build(con)
     days = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(run_id,processed_date) k FROM videos WHERE status='done' AND processed_date IS NOT NULL ORDER BY 1 DESC")]
     for d in days: build_day(con, d)
     rows = ""
@@ -269,7 +271,7 @@ def build_all(con):
     yday = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? ORDER BY c.check_date, c.id", (last,)).fetchall()
     late = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date", (D.today(),)).fetchall()
     import role
-    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
+    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
     import search
     body = body.replace("</h1>", "</h1>" + search.widget(), 1)      # 제목 바로 아래 검색창
     body += how_block()
@@ -278,6 +280,8 @@ def build_all(con):
     opn = OPN.day_block(con, last, {c["video_id"] for c in yday})
     if yday: body += f"<section class=card><h3>✅ 어제 확인한 항목 ({len(yday)})</h3><p class=meta>확인일이 어제까지인 항목을 {e(last[:10])} 새벽 실행에서 AI가 판정한 결과입니다. 오늘 날짜 항목은 내일 새벽에 확인합니다.</p>" + checks_table(yday, True) + opn + "</section>"
     elif opn: body += f"<section class=card><h3>💬 오늘 달린 AI 의견</h3>{opn}</section>"
+    import action_report as ARP
+    body += ARP.home_block(con, last)
     import rich as RICHP
     body += RICHP.home_block(con)
     if late: body += f"<section class='card due'><h3>🟠 확인일이 지났지만 아직 확인 못 한 항목 ({len(late)})</h3><p class=meta>사용량 한도 등으로 못 한 것은 다음 실행에서 이어서 확인합니다.</p>" + checks_table(late, True) + "</section>"

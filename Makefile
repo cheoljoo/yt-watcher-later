@@ -71,7 +71,7 @@ mail-report: ## 마지막 갱신분을 지금 메일로 보내기 (설정: 프�
 
 # ── 의견·액션 저장 서버 (리포트의 💬 저장 / 🎯 버튼이 호출) ───────────────────────
 # systemd 사용자 서비스 yt-opinion (127.0.0.1:8650). nginx 가 /yt_watch_later/api/ 를 여기로 넘긴다.
-# 코드(opinions.py, comments.py, opinion_server.py, actions.py)를 고친 뒤에는 opinion-restart 가 필요하다.
+# 코드(opinions.py, comments.py, action_report.py, opinion_server.py, actions.py)를 고친 뒤에는 opinion-restart 가 필요하다.
 opinion-status: ## 의견 저장 서버가 떠 있는지 확인
 	systemctl --user status yt-opinion --no-pager | head -8
 	@curl -s -m 5 http://127.0.0.1:8650/actions | head -c 120; echo

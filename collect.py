@@ -6,10 +6,14 @@ from vtt_to_text import vtt_to_text
 class RateLimited(RuntimeError): pass
 
 def _api_transcript(video_id, langs, log=None):
-    """폴백: yt-dlp 가 자막을 못 받았을 때만 youtube-transcript-api 로 한 번 더 시도. (언어, 텍스트) 또는 (None, None)."""
+    """폴백: yt-dlp 가 자막을 못 받았을 때만 youtube-transcript-api 로 한 번 더 시도. 선호 언어가 없으면 있는 아무 언어(사람이 단 자막 우선).
+    (언어, 텍스트) 또는 (None, None)."""
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
-        t = YouTubeTranscriptApi().fetch(video_id, languages=list(langs))
+        found = list(YouTubeTranscriptApi().list(video_id))
+        if not found: return None, None
+        rank = lambda x: (list(langs).index(x.language_code) if x.language_code in langs else len(langs), x.is_generated)
+        t = min(found, key=rank).fetch()
         text = "\n".join(x.text.replace("\n", " ").strip() for x in t.snippets if x.text.strip())
         return (t.language_code, text) if text else (None, None)
     except Exception as e:
@@ -34,13 +38,21 @@ def _ytdlp(cfg, d, vid, extra, retries=3, log=None):
         time.sleep(30 * (3 ** i))                       # 30s, 90s, 270s
     raise RateLimited("HTTP 429 (재시도 후에도 요청 과다)")
 
+def other_langs(info, langs):
+    """선호 언어 자막이 없을 때 요청할 언어(최대 2개): 사람이 단 자막 → 자동 자막의 원어. 자동 '번역' 자막은 요청하지 않는다(429 가 잦다)."""
+    manual = [k for k in (info.get("subtitles") or {}) if k != "live_chat"]
+    auto = info.get("automatic_captions") or {}
+    orig = [k for k in auto if k.endswith("-orig")] + ([info["language"]] if info.get("language") in auto else [])
+    return [k for k in dict.fromkeys(manual + orig) if k not in langs][:2]
+
 def collect(video_id, cfg, data_dir="data", log=None):
     d = pathlib.Path(data_dir) / video_id; d.mkdir(parents=True, exist_ok=True)
     info_p, tr_p = d / f"{video_id}.info.json", d / "transcript.txt"
     langs = cfg["langs"]
     vtt = lambda l: d / f"{video_id}.{l}.vtt"
     sub_429 = False                                      # 영상 정보는 받았는데 자막 요청이 YouTube 429 로 막힘
-    if not info_p.exists():
+    first = not info_p.exists()
+    if first:
         try:
             r = _ytdlp(cfg, d, video_id, ["--write-info-json", "--write-comments",
                        "--extractor-args", f"youtube:max_comments={cfg['max_comments']},all,0,0;comment_sort=top;lang=ko",
@@ -51,15 +63,23 @@ def collect(video_id, cfg, data_dir="data", log=None):
         if r is not None and not info_p.exists():
             errs = [l for l in r.stderr.splitlines() if "ERROR" in l] or r.stderr.splitlines()[-3:]
             raise RuntimeError(f"yt-dlp 실패(code {r.returncode}): " + " | ".join(errs)[-400:])
-    for l in langs[1:]:                                  # 우선 언어 자막이 없을 때만 다음 언어 요청(이미 429 면 더 두드리지 않는다)
-        if not sub_429 and not any(vtt(x).exists() for x in langs):
-            try: _ytdlp(cfg, d, video_id, ["--write-subs", "--write-auto-subs", "--sub-langs", l, "--sub-format", "vtt"], retries=2, log=log)
-            except RateLimited: sub_429 = True
+    def have():                                          # 받아 둔 자막 언어: 선호 순, 그다음 나머지
+        got = [p.name[len(video_id) + 1:-len(".vtt")] for p in sorted(d.glob(f"{video_id}.*.vtt"))]
+        return sorted((g for g in got if g != "live_chat"), key=lambda g: langs.index(g) if g in langs else len(langs))
+    def ask(l):
+        nonlocal sub_429
+        if sub_429 or have(): return                     # 하나라도 받았거나 이미 429 면 더 두드리지 않는다
+        try: _ytdlp(cfg, d, video_id, ["--write-subs", "--write-auto-subs", "--sub-langs", l, "--sub-format", "vtt"], retries=2, log=log)
+        except RateLimited: sub_429 = True
+    # 첫 호출에서는 langs[0] 을 영상 정보와 함께 요청했다. 정보를 재사용하는 재시도에서는 첫 언어부터 다시 요청한다.
+    for l in (langs[1:] if first else langs): ask(l)
     info = json.loads(info_p.read_text(encoding="utf-8"))
+    for l in other_langs(info, langs): ask(l)            # 한국어·영어가 없으면 다른 언어라도 받는다(분석은 한국어로)
     lang = text = None
-    for l in langs:
-        if vtt(l).exists():
-            lang, text = l, vtt_to_text(str(vtt(l))); tr_p.write_text(text, encoding="utf-8"); break
+    for l in have():
+        t = vtt_to_text(str(vtt(l)))
+        if t.strip():
+            lang, text = l, t; tr_p.write_text(text, encoding="utf-8"); break
     if not text and info.get("live_status") not in ("is_live", "is_upcoming"):   # 폴백 (진행 중인 라이브는 자막이 아직 없다)
         l, t = _api_transcript(video_id, langs, log)
         if t:

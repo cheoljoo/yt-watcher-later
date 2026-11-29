@@ -15,6 +15,7 @@ CSS = """<style>
 .ac button.ac-mark.on{background:#e8590c;border-color:#e8590c;color:#fff}.k-opinion button.ac-mark.on{background:#7048e8;border-color:#7048e8}
 .ac button.ac-done.on{background:#1a8a4a;border-color:#1a8a4a;color:#fff;font-weight:600}
 .ac .op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px;margin:6px 0}.ac .op-ai{white-space:pre-wrap;border-left:4px solid var(--ac);padding:6px 10px;margin:6px 0}
+.rpb{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:0 9px;margin-right:6px;color:#fff;background:#1971c2}.ar-row{margin-top:6px}.ac button.ar-btn{border-color:#1971c2;color:#1971c2}.ac button.ar-btn.on{background:#1971c2;color:#fff}.ac button[hidden]{display:none}
 </style>"""
 
 JS = """<script>(function(){
@@ -27,9 +28,10 @@ function post(path,body,msg,cb){var t=tok();if(!t){t=prompt('저장용 비밀 �
   msg.textContent=(p[1].ok?'✅ ':'❌ ')+p[1].message;if(p[1].ok&&cb)cb()}).catch(function(){msg.textContent='❌ 저장 서버에 연결하지 못했습니다'})}
 var items=[].slice.call(document.querySelectorAll('.ac')),
  fT=document.getElementById('f-topic'),fK=document.getElementById('f-type'),fD=document.getElementById('f-done'),fP=document.getElementById('f-per'),
- info=document.getElementById('ac-info'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[];
-function apply(){var t=fT.value,k=fK.value,d=fD.value;
+ fR=document.getElementById('f-report'),info=document.getElementById('ac-info'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[];
+function apply(){var t=fT.value,k=fK.value,d=fD.value,rp=fR.value;
  view=items.filter(function(x){if(k!=='all'&&x.dataset.k!==k)return false;if(d!=='all'&&x.dataset.done!==d)return false;
+  if(rp==='yes'&&x.dataset.rp!=='yes')return false;if(rp==='no'&&x.dataset.rp==='yes')return false;if(rp==='wait'&&x.dataset.rp!=='wait')return false;
   if(t!=='all'){var a=t.slice(0,2),v=t.slice(2);if(a==='c:'&&x.dataset.c!==v)return false;if(a==='s:'&&x.dataset.s!==v)return false}return true});render()}
 function render(){var per=+fP.value,n=view.length,pages=Math.max(1,Math.ceil(n/per));if(page>pages)page=pages;
  var a=(page-1)*per,b=Math.min(n,a+per),show=new Set(view.slice(a,b));
@@ -48,7 +50,15 @@ items.forEach(function(x){var vid=x.getAttribute('data-vid'),pre=x.dataset.k==='
  x.querySelector('.ac-mark').onclick=function(){var on=!this.classList.contains('on');if(!on&&!confirm('액션 표시를 해제할까요? (메모는 보관됩니다)'))return;post(pre+'action',{id:vid,on:on},m,function(){paintMark(x,on)})};
  x.querySelector('.ac-done').onclick=function(){var d=!this.classList.contains('on');post(pre+'action_done',{id:vid,on:d},m,function(){paintDone(x,d)})};
  ta.addEventListener('input',function(){ta.dataset.dirty=1})});
-[fT,fK,fD].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
+// 보고서 요청 버튼: 같은 영상의 동영상 액션·의견 액션은 상태를 함께 쓴다
+function paintR(vid,st,path){items.forEach(function(x){if(x.getAttribute('data-vid')!==vid)return;var b=x.querySelector('.ar-btn');if(!b)return;
+ if(st==='done'){b.hidden=true;x.dataset.rp='yes';if(path&&!x.querySelector('.ar-link')){var a=document.createElement('a');a.className='ar-link';a.href=path;a.textContent='📑 보고서 보기 ›';b.parentNode.appendChild(a)}return}
+ b.dataset.st=st;x.dataset.rp=st==='wait'?'wait':'no';b.classList.toggle('on',st==='wait');
+ b.textContent=st==='wait'?'⏳ 보고서 생성 요청됨 (누르면 취소)':st==='failed'?'⚠️ 생성 실패 — 다시 요청':'📑 별도 페이지 생성(LLM)'})}
+items.forEach(function(x){var b=x.querySelector('.ar-btn');if(!b)return;b.onclick=function(){var vid=x.getAttribute('data-vid'),on=b.dataset.st!=='wait';
+ post('action_report',{id:vid,on:on},x.querySelector('.ac-msg'),function(){paintR(vid,on?'wait':'none')})}});
+fetch(API+'action_reports').then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;Object.keys(all).forEach(function(v){paintR(v,all[v].state,all[v].path)});apply()}).catch(function(){});
+[fT,fK,fD,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
 // 페이지가 낡았을 수 있으니 서버의 최신 상태를 받아 맞춘다
 ['video','opinion'].forEach(function(k){fetch(API+(k==='opinion'?'opinion_actions':'actions')).then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;
  items.forEach(function(x){var d=x.dataset.k===k&&all[x.getAttribute('data-vid')];if(!d)return;paintMark(x,d.on);paintDone(x,d.done);var ta=x.querySelector('textarea');if(!ta.dataset.dirty)ta.value=d.comment});apply()}).catch(function(){})});
@@ -65,8 +75,14 @@ def rows(con):
                               my_opinion=o["my_opinion"], ai_reply=o["ai_reply"], ai_llm=o["ai_llm"]))
     return sorted(out, key=lambda r: r["on_at"] or "", reverse=True)
 
-def _item(r):
+def _item(r, rep=None):
     import report as R
+    import action_report as AR
+    st = AR.state(rep)
+    label = {"none": "📑 별도 페이지 생성(LLM)", "wait": "⏳ 보고서 생성 요청됨 (누르면 취소)", "failed": "⚠️ 생성 실패 — 다시 요청", "done": ""}[st]
+    rp = (f"<button type=button class='ar-btn{' on' if st == 'wait' else ''}' data-st={st}{' hidden' if st == 'done' else ''}>{label}</button>"
+          + (f" <a class=ar-link href='{e(rep['path'])}'><b>📑 보고서 보기: {e(rep['title'] or '')} ›</b></a>" if st == 'done' else ''))
+    badge = "<span class=rpb>📑 REPORT</span>" if st == 'done' else ''
     vid, op, done = r["video_id"], r["kind"] == "opinion", bool(r["done"])
     cat, sub = r["category"] or "기타", r["subtag"] or "기타"
     if vid.startswith("rich:"): link = f"<a href='rich.html#r-{e(vid[5:])}'>부자들 항목으로 가기 ›</a>"
@@ -76,14 +92,15 @@ def _item(r):
                    + (f"<div class=op-ai><b>🤖 AI 의견</b> <span class=meta>({e(r['ai_llm'] or '-')})</span><br>{e(r['ai_reply'])}</div>" if r["ai_reply"]
                       else "<div class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</div>"))
     else: content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
-    return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
-            f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span>{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
+    return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-rp={'yes' if st == 'done' else 'wait' if st == 'wait' else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
+            f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
             f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
             + (f" · 처리완료 {e((r['done_at'] or '')[:10])}" if done else "") + f" · {link}</div>{content}"
             f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요'>{e(r['comment'] or '')}</textarea>"
             f"<button type=button class=ac-save>저장</button>"
             f"<button type=button class='ac-mark on' aria-pressed=true>{'💬 의견 action' if op else '🎯 직접 해볼 것'} (표시됨)</button>"
             f"<button type=button class='ac-done{' on' if done else ''}' aria-pressed={'true' if done else 'false'}>{'✅ Action Done (처리완료)' if done else 'Action Done'}</button>"
+            f"<div class=ar-row>{rp}</div>"
             f" <span class='ac-msg meta'></span></div>")
 
 def _options(con, items):
@@ -108,12 +125,19 @@ def build(con):
     per = "".join(f"<option value={n}{' selected' if n == 20 else ''}>{n}개</option>" for n in (10, 20, 50, 100))
     body = (f"<h1>🎯 액션 — 직접 해봐야 할 것</h1><p class=meta>액션 {len(items)}개 (동영상 {nv} · 나의 의견 {len(items) - nv}) · 처리완료 {nd}개 · 표시한 최신순 · <a href='index.html'>🏠 홈</a> · "
             "동영상 액션은 영상 카드의 🎯 직접 해보기, 의견 액션은 '나의 의견' 아래 💬 의견 action 버튼으로 표시합니다</p>")
+    import action_report as ARH
+    body += "<p><a href='action_report_list.html'>📑 만들어진 액션 보고서 모아 보기 ›</a></p>" + ARH.how_block()
+    import action_report as AR
+    reps = {r['video_id']: r for r in con.execute('SELECT * FROM action_reports')}
+    states = [AR.state(reps.get(r['video_id'])) for r in items]
+    n_rep, n_wait = states.count('done'), states.count('wait')
     if items:
         body += (f"<div class=bar><label>🏷️ 주제 <select id=f-topic>{_options(con, items)}</select></label>"
                  f"<label>🧩 Action Type <select id=f-type><option value=all>모두 ({len(items)})</option><option value=video>🎬 동영상 ({nv})</option><option value=opinion>💬 나의 의견 ({len(items) - nv})</option></select></label>"
                  f"<label>✅ Action Done <select id=f-done><option value=all>모두 ({len(items)})</option><option value=yes>처리완료 ({nd})</option><option value=no>처리 전 ({len(items) - nd})</option></select></label>"
+                 f"<label>📑 액션 보고서 <select id=f-report><option value=all>모두 ({len(items)})</option><option value=yes>있는 것 ({n_rep})</option><option value=no>없는 것 ({len(items) - n_rep})</option><option value=wait>생성 대기 ({n_wait})</option></select></label>"
                  f"<label>📄 한 페이지 <select id=f-per>{per}</select></label></div>"
-                 "<p class=meta id=ac-info></p><div class=pager id=pg-top></div>" + "".join(_item(r) for r in items) + "<div class=pager id=pg-bot></div>" + JS)
+                 "<p class=meta id=ac-info></p><div class=pager id=pg-top></div>" + "".join(_item(r, reps.get(r['video_id'])) for r in items) + "<div class=pager id=pg-bot></div>" + JS)
     else: body += "<p class=meta>아직 표시한 액션이 없습니다. 영상 카드 맨 아래 '🎯 직접 해보기' 또는 '💬 의견 action' 버튼을 누르세요.</p>"
     (R.OUT / "actions.html").write_text(R.page("액션", O.LIST_CSS + CSS + body, "🎯"), encoding="utf-8")
 

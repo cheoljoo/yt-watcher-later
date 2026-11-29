@@ -93,6 +93,10 @@ def submit(vid, file):
 
 def ul(items): return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in items) + "</ul>" if items else "<p class=meta>없음</p>"
 
+def _report_link(vid):
+    import action_report as AR
+    return AR.card_link(D.connect(), vid)
+
 def _nosc(vid):
     from report import nosc
     return nosc(vid)
@@ -120,7 +124,7 @@ def card(r, n=None, earlier=None):
           f"<p><b>어떻게</b> {e(b.get('how', ''))}</p><p><b>위험</b> {e(b.get('risks', ''))}</p>")
     h += "<h2>✅ 바로 해볼 일</h2>" + ul(a.get("action_items")) + "<h2>⚠️ 주의할 점</h2>" + ul(a.get("caveats")) + "<h2>❓ 더 알아볼 것</h2>" + ul(a.get("further_questions"))
     if a.get("links"): h += "<h2>🔗 링크</h2><ul>" + "".join(f"<li><a href='{e(x['url'])}'>{e(x['url'])}</a> <span class=meta>{e(x['context'])}</span></li>" for x in a["links"]) + "</ul>"
-    return h + "</section>"
+    return h + _report_link(r['video_id']) + "</section>"
 
 def basic_card(con, vid, n=None):
     """별표만 달고 상세 분석(highlights)은 아직 없는 영상 — 일일 리포트에 있는 요약 정보만 보여준다."""
@@ -135,7 +139,7 @@ def basic_card(con, vid, n=None):
     ea = _earlier(con, vid)
     if ea: h += f"<p class=meta>일일 리포트(처리일 {e(ea[1])}) — <a href='{e(ea[0])}.html#v-{e(vid)}'>전체 요약 보기</a></p>"
     h += f"<p class=meta>📝 상세 분석은 아직 없습니다. 만들려면 Claude/agy 에서 <code>/yt-highlight https://www.youtube.com/watch?v={e(vid)}</code></p>"
-    return h + "</section>"
+    return h + _report_link(vid) + "</section>"
 
 def _earlier(con, vid):
     x = con.execute("SELECT COALESCE(run_id,processed_date) k, processed_date d FROM videos WHERE id=? AND status='done'", (vid,)).fetchone()
