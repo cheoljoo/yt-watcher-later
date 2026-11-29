@@ -78,7 +78,8 @@ def _yahoo(sym):
     t = M._get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?period1=946684800&period2={int(time.time()) + 172800}&interval=1mo")     # range=max 는 옛 구간이 분기 단위로 성겨서 시작·끝을 직접 지정
     res = json.loads(t)["chart"]["result"][0]
     off = res["meta"].get("gmtoffset", 0)
-    return [(datetime.datetime.fromtimestamp(a + off, datetime.timezone.utc).date().isoformat(), c)
+    # 월봉 시각은 그 달 1일 현지 0시. off 는 '지금' 시차라 서머타임 달에는 전달 말일로 넘어가므로 12시간 여유를 둔다
+    return [(datetime.datetime.fromtimestamp(a + off + 43200, datetime.timezone.utc).date().isoformat(), c)
             for a, c in zip(res["timestamp"], res["indicators"]["quote"][0]["close"]) if c is not None]
 
 

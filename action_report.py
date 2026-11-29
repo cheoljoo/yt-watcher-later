@@ -176,7 +176,7 @@ PROMPT = """당신은 개인 투자·사업 검토 보고서를 쓰는 조사원
 - 입력에서 이 프로젝트의 페이지·기능·처리 방식을 묻거나 링크를 달라고 하면 직접 파일을 읽어 확인하고 답하세요.
 - project_links: 관련 있거나 요청받은 프로젝트 안의 페이지·파일. path 는 이 폴더 기준 상대 경로(예: reports/rich.html, reports/newbiz_solar.html#k, report.py)로, 실제로 있는 것만. title 은 링크 글자, why 는 한 줄 이유. 없으면 빈 배열.
 - 당신은 파일을 만들거나 고칠 수 없습니다. 새 페이지나 코드 수정이 필요한 요청은 action_plan 에 무엇을 해야 하는지 적으세요.
-- 당신은 코드를 실행할 수 없고 그래프를 그릴 수 없습니다. 백테스트·시뮬레이션을 요청받으면 **직접 계산한 것처럼 수익률·낙폭 수치를 만들지 마세요.** 대신 이 보고서에서는 실행하지 못했다고 summary 와 unknowns 에 밝히고, 백테스트 규칙(자산·비중·국면 판정·기간·비용)과 필요한 데이터, 공개된 백테스트·연구 결과(출처와 조건을 함께, 남의 결과임을 명시)를 적으세요.
+- 당신은 코드를 실행할 수 없습니다. 지표 추이 그래프·상관계수·backtest 는 **코드가 따로 계산해 입력의 '코드가 실제 데이터로 계산한 결과'에 넣어 주고 보고서에 그래프로 싣습니다.** 그 수치를 그대로 인용해 해석하세요(유리한 것만 고르지 말고, 비교 기준보다 못한 점·구간에 따라 달라지는 점·한계를 분명히). 그 절에 없는 backtest·시뮬레이션·상관 수치는 만들지 말고, 요청했는데 계산되지 않았으면 그렇게 밝히세요.
 
 이 보고서는 공개 저장소에 올라갑니다. 사람의 실명·연락처·주소·계정·접속 주소 같은 식별 정보는 쓰지 말고, 프로젝트 페이지에서 본 다른 사람의 이름·댓글은 옮기지 마세요.
 
@@ -197,6 +197,48 @@ def claude_env():
     return env
 
 
+def _is_limit(msg, j=None):
+    """사용량 한도인가(이면 시도 횟수를 세지 않고 다음 실행에서 이어서)."""
+    import analyze as A
+    return A._limit(msg) or (j or {}).get("api_error_status") == 429 or bool(re.search(r"hit your .{0,20}limit|out of usage|usage limit", msg, re.I))
+
+
+def plan_claude(prompt, body, model):
+    """그래프·backtest 설계(spec)만 받는다. 도구 없이 짧게."""
+    import action_analysis as AA, analyze as A
+    with tempfile.TemporaryDirectory() as td:
+        r = subprocess.run(["claude", "-p", prompt, "--model", model, "--setting-sources", "", "--tools", "", "--no-session-persistence",
+                            "--output-format", "json", "--json-schema", json.dumps(AA.SPEC_SCHEMA)],
+                           input=body, capture_output=True, text=True, timeout=900, cwd=td, env=claude_env())
+    try: j = json.loads(r.stdout)
+    except ValueError: j = None
+    if r.returncode != 0 or not j or j.get("is_error"):
+        msg = str((j or {}).get("result") or r.stderr or r.stdout)[-500:]
+        raise (A.UsageLimit if _is_limit(msg, j) else RuntimeError)(msg)
+    return j.get("structured_output") or json.loads(j["result"])
+
+
+def analysis(con, vid, model, plan, last_try=False):
+    """사용자가 요청한 추이 그래프·backtest 를 코드로 계산. 실패해도 보고서는 만든다. 반환: 계산 결과 dict(없으면 {})."""
+    import action_analysis as AA, analyze as A
+    o = OPN.get(con, vid)
+    notes = [r["comment"] for t in ("actions", "opinion_actions") for r in con.execute(f"SELECT comment FROM {t} WHERE video_id=?", (vid,)) if r["comment"]]
+    s = subject(con, vid) or {}
+    body = f"제목: {s.get('title')}\n나의 의견: {(o['my_opinion'] if o else '') or ''}\n요청·느낀 점:\n" + "\n".join(notes)
+    try:
+        spec = plan(AA.spec_prompt(con), body, model)
+        from jsonschema import Draft202012Validator
+        Draft202012Validator(AA.SPEC_SCHEMA).validate(spec)
+        return AA.compute(con, spec)
+    except A.UsageLimit: raise
+    except Exception as ex:
+        if _is_limit(str(ex)): raise A.UsageLimit(str(ex))
+        # 보고서는 다시 만들 수 없으므로, 마지막 시도가 아니면 실패로 두고 다음 실행에서 설계부터 다시 한다
+        if not last_try: raise RuntimeError(f"그래프·backtest 설계 실패: {ex}")
+        print(f"  그래프·backtest 설계 실패(마지막 시도라 보고서는 만듦): {str(ex)[:200]}", flush=True)
+        return {"trend_error": "요청하신 그래프·backtest 를 설계하지 못해 계산하지 않았습니다."}
+
+
 def call_claude(body, model):
     """claude 를 프로젝트 복사본 폴더에서 실행. 도구는 파일 읽기(복사본 안만 — 밖은 허가가 없어 거부)와 웹 검색·열람뿐, 쓰기·명령 없음. 반환 (보고서 dict, 모델 이름)."""
     import analyze as A
@@ -209,7 +251,7 @@ def call_claude(body, model):
     except ValueError: j = None
     if r.returncode != 0 or not j or j.get("is_error"):
         msg = str((j or {}).get("result") or r.stderr or r.stdout)[-500:]
-        raise (A.UsageLimit if A._limit(msg) or (j or {}).get("api_error_status") == 429 else RuntimeError)(msg)
+        raise (A.UsageLimit if _is_limit(msg, j) else RuntimeError)(msg)
     out = j.get("structured_output") or json.loads(j["result"])
     used = j.get("modelUsage") or {}
     # 웹 열람 보조 모델(haiku 등)이 섞이므로, 요청한 모델 이름이 든 것 → 없으면 비용이 가장 큰 것
@@ -221,12 +263,18 @@ def file_name(vid, day):
     return f"{day}_{re.sub(r'[^A-Za-z0-9_-]', '-', vid)}.html"
 
 
-def generate(con, vid, call=call_claude):
+def generate(con, vid, call=call_claude, plan=None):
+    import action_analysis as AA
     got = inputs(con, vid)
     if not got: raise RuntimeError("대상 영상·글을 찾을 수 없습니다")
-    data, llm = call(got[1], _cfg().get("action_report_model") or _cfg().get("model", "sonnet"))
+    model = _cfg().get("action_report_model") or _cfg().get("model", "sonnet")
+    plan = plan or (plan_claude if call is call_claude else None)       # 시험에서 call 을 바꾸면 설계 호출도 하지 않는다
+    cur = row(con, vid)
+    calc = analysis(con, vid, model, plan, last_try=((cur["attempts"] if cur else 0) or 0) >= MAX_ATTEMPTS - 1) if plan else {}
+    data, llm = call(got[1] + ("\n\n" + AA.as_text(calc) if calc else ""), model)
     from jsonschema import Draft202012Validator
     Draft202012Validator(SCHEMA).validate(data)
+    if calc: data["analysis"] = calc
     now = D.now()
     con.execute("UPDATE action_reports SET done_at=?, path=?, title=?, summary=?, body_json=?, llm=?, error=NULL WHERE video_id=?",
                 (now, f"{DIR}/{file_name(vid, now[:10])}", data["title"], " ".join(data["summary"][:2]), json.dumps(data, ensure_ascii=False), llm, vid))
@@ -266,7 +314,7 @@ def publish(root=None):
     return "보고서 push 완료" if p.returncode == 0 else f"git push 실패(다음 실행에서 다시): {(p.stderr or p.stdout).strip()[-200:]}"
 
 
-def run(con, limit=None, call=call_claude):
+def run(con, limit=None, call=call_claude, plan=None):
     """요청된 것을 오래된 요청부터 만든다. 반환 (만든 수, 실패 수). 사용량 한도면 멈추고 다음 실행에서 이어서."""
     import analyze as A
     limit = limit or int(_cfg().get("action_report_max", 3))
@@ -274,7 +322,7 @@ def run(con, limit=None, call=call_claude):
     ok = bad = 0
     for vid in todo[:limit]:
         print(f"액션 보고서 생성 시작: {vid} {D.now()}", flush=True)
-        try: generate(con, vid, call); ok += 1; print(f"  완료: {row(con, vid)['path']}", flush=True)
+        try: generate(con, vid, call, plan); ok += 1; print(f"  완료: {row(con, vid)['path']}", flush=True)
         except A.UsageLimit as ex:
             print(f"  사용량 한도 — 다음 실행에서 이어서: {str(ex)[:200]}", flush=True); break
         except Exception as ex:
@@ -319,10 +367,12 @@ def render(con, r, comments=False):
     h = (f"<p class=meta><a href='../index.html'>🏠 홈</a> · <a href='../actions.html'>🎯 액션</a> · <a href='../{e(s['page'])}'>원래 카드로 ›</a></p>"
          f"<h1>📑 {e(r['title'] or '액션 보고서')}</h1>"
          f"<p class=meta>작성 {e((r['done_at'] or '').replace('T', ' '))} · 🤖 {e(r['llm'] or 'claude')} 가 웹 조사로 작성 · AI 가 쓴 검토 자료라 틀릴 수 있으니 출처를 확인하세요</p>"
-         + R.code_note(["action_report.py"])
+         + R.code_note(["action_report.py", "action_analysis.py"])
          + f"<p class=meta>출발점: <a href='{e(s['url'] or '#')}' target=_blank rel=noopener>{e(s['title'] or vid)}</a></p>")
     if o and o["my_opinion"]: h += f"<details class=card><summary><b>💬 나의 의견</b></summary><p style='white-space:pre-wrap'>{e(o['my_opinion'])}</p></details>"
     h += f"<section class=card><h3>결론 요약</h3>{_ul(d['summary'])}</section>"
+    import action_analysis as AA
+    h += AA.html_section(d.get("analysis"))
     for i, sec in enumerate(d["sections"], 1):
         tb = sec.get("table")
         t = ""
@@ -400,6 +450,7 @@ def how_block():
         ("실행 시점", f"매일 01:00 cron 에서 AI 의견을 단 다음에 만듭니다. 한 번에 최대 {n}건이고 남으면 다음 날 이어서 합니다. cron 이 agy 로 돌아도 <b>보고서는 claude({model})</b> 가 씁니다."),
         ("넣어 주는 자료", "영상 요약·배울 점·확인 항목, 나의 의견, 이전 AI 의견, 직접 해보고 느낀 점(저장한 것), 이 영상과 이어진 지표의 최근 값과 그 밖의 추적 지표의 마지막 값."),
         ("조사 방법", "웹 검색 10회 이상, 원문 8건 이상 읽기, 중요한 숫자는 두 곳 이상 대조, 반대 근거 찾기를 지시합니다(지시이며 실제 횟수를 검사하지는 않습니다)."),
+        ("그래프·backtest", "느낀 점 칸에 '분기별 지표 변화와 그래프', '코스피와의 상관', '비중 backtest' 처럼 적으면, claude 는 볼 지표와 규칙만 정하고 <b>코드가 실제 데이터로 계산해 그래프</b>를 그립니다. 거시지표 월별 장기 자료와 ETF 가격(배당 반영)을 쓰며, backtest 는 <b>5년(60개월) 이상</b>일 때만 냅니다."),
         ("프로젝트 열람", "claude 는 이 프로젝트의 <b>읽기 전용 복사본</b>(git 의 소스·문서 + 만들어진 페이지)에서 실행됩니다. 접속 정보(.env)·DB·로그는 들어 있지 않고, 파일 수정과 명령 실행은 할 수 없습니다. 느낀 점에 '이 프로젝트의 ○○ 페이지 링크를 넣어 달라'고 적으면 찾아서 넣습니다."),
         ("결과", "본문과 파일 경로는 DB 에 저장(비공개 백업에 포함)하고 HTML 은 <code>action_reports/</code> 에 만듭니다. 영상 카드·이 페이지·홈(만든 날)에 링크가 걸리고, 그 영상의 액션(동영상·의견)은 <b>Action Done(처리완료)</b>으로 표시됩니다. 보고서 맨 아래에는 댓글 칸이 있어 AI 응답을 요청할 수 있고, 댓글은 git 에 올리지 않습니다."),
         ("git 저장(공개)", "새 보고서 파일은 cron 이 자동으로 commit·push 합니다. <b>GitHub 저장소가 공개라서 누구나 볼 수 있고, 나의 의견·느낀 점도 함께 공개됩니다.</b> 이름·연락처·계정 같은 정보는 느낀 점에 적지 마세요. push 하지 않은 다른 커밋이 있으면 push 를 보류합니다."),
