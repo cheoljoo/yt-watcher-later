@@ -227,8 +227,15 @@ def generate(con, vid, call=call_claude):
     now = D.now()
     con.execute("UPDATE action_reports SET done_at=?, path=?, title=?, summary=?, body_json=?, llm=?, error=NULL WHERE video_id=?",
                 (now, f"{DIR}/{file_name(vid, now[:10])}", data["title"], " ".join(data["summary"][:2]), json.dumps(data, ensure_ascii=False), llm, vid))
+    mark_done(con, vid, now)
     con.commit()
     write_source(con, row(con, vid))
+
+
+def mark_done(con, vid, now):
+    """보고서가 만들어진 영상의 액션(동영상·의견, 표시가 켜진 것)을 처리완료(Action Done)로 둔다. 뒤집지 않고 켜기만 하며, 이미 처리완료면 그 날짜를 지킨다."""
+    for t in ("actions", "opinion_actions"):
+        con.execute(f"UPDATE {t} SET done=1, done_at=? WHERE video_id=? AND on_flag=1 AND COALESCE(done,0)=0", (now, vid))
 
 
 def write_source(con, r):
@@ -381,7 +388,7 @@ def how_block():
         ("넣어 주는 자료", "영상 요약·배울 점·확인 항목, 나의 의견, 이전 AI 의견, 직접 해보고 느낀 점(저장한 것), 이 영상과 이어진 지표의 최근 값과 그 밖의 추적 지표의 마지막 값."),
         ("조사 방법", "웹 검색 10회 이상, 원문 8건 이상 읽기, 중요한 숫자는 두 곳 이상 대조, 반대 근거 찾기를 지시합니다(지시이며 실제 횟수를 검사하지는 않습니다)."),
         ("프로젝트 열람", "claude 는 이 프로젝트의 <b>읽기 전용 복사본</b>(git 의 소스·문서 + 만들어진 페이지)에서 실행됩니다. 접속 정보(.env)·DB·로그는 들어 있지 않고, 파일 수정과 명령 실행은 할 수 없습니다. 느낀 점에 '이 프로젝트의 ○○ 페이지 링크를 넣어 달라'고 적으면 찾아서 넣습니다."),
-        ("결과", "본문과 파일 경로는 DB 에 저장(비공개 백업에 포함)하고 HTML 은 <code>action_reports/</code> 에 만듭니다. 영상 카드·이 페이지·홈(만든 날)에 링크가 걸립니다."),
+        ("결과", "본문과 파일 경로는 DB 에 저장(비공개 백업에 포함)하고 HTML 은 <code>action_reports/</code> 에 만듭니다. 영상 카드·이 페이지·홈(만든 날)에 링크가 걸리고, 그 영상의 액션(동영상·의견)은 <b>Action Done(처리완료)</b>으로 표시됩니다."),
         ("git 저장(공개)", "새 보고서 파일은 cron 이 자동으로 commit·push 합니다. <b>GitHub 저장소가 공개라서 누구나 볼 수 있고, 나의 의견·느낀 점도 함께 공개됩니다.</b> 이름·연락처·계정 같은 정보는 느낀 점에 적지 마세요. push 하지 않은 다른 커밋이 있으면 push 를 보류합니다."),
         ("실패하면", f"{MAX_ATTEMPTS}번까지 다시 시도한 뒤 멈추고 '생성 실패'로 보입니다. 버튼을 누르면 다시 요청합니다. 사용량 한도에 걸리면 횟수를 세지 않고 다음 날 이어서 합니다."),
         ("주의", "만든 보고서는 다시 만들거나 지우는 버튼이 없습니다. AI 가 쓴 검토 자료라 틀릴 수 있으니 출처를 확인하세요.")]
