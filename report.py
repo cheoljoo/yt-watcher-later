@@ -46,24 +46,19 @@ def _git(*args):
     return p.stdout.strip() if p.returncode == 0 else ""
 
 def code_note(files):
-    """이 페이지를 만든 코드: 파일 이름(GitHub 링크)과 그 시점의 커밋. 커밋하지 않은 수정·새 파일은 그렇다고 표시한다."""
+    """이 페이지를 만든 코드: 파일마다 그 파일이 마지막으로 커밋된 번호(GitHub 링크). 그 뒤에 고치고 커밋하지 않았으면 '(커밋 전)'을 덧붙인다.
+    한 번도 커밋하지 않은 새 파일은 번호 없이 '(커밋 전)'."""
     import pathlib, re
     root = pathlib.Path(__file__).resolve().parent
+    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", _git("remote", "get-url", "origin"))
+    items = []
     for f in files:
         if not (root / f).is_file(): raise ValueError(f"write_article: 코드 파일이 없습니다: {f}")
-    head = _git("rev-parse", "--short", "HEAD")
-    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", _git("remote", "get-url", "origin"))
-    base = f"https://github.com/{m.group(1)}/blob/{head}/" if m and head else ""
-    items, dirty = [], False
-    for f in files:
-        changed = bool(_git("status", "--porcelain", "--", f))
-        tracked = bool(_git("ls-files", "--", f))
-        dirty |= changed
-        name = f"<code>{e(f)}</code>"
-        if base and tracked: name = f"<a href='{e(base + f)}' target=_blank rel=noopener>{name}</a>"
-        items.append(name + (" (미커밋 수정 있음)" if changed and tracked else " (아직 git 에 없음)" if changed else ""))
-    at = f" · 커밋 <code>{e(head)}</code>{' 기준 + 미커밋 수정' if dirty else ''}" if head else ""
-    return f"<p class=meta>🧮 사용한 코드: {' · '.join(items)}{at}</p>"
+        h = _git("log", "-1", "--format=%h", "--", f)
+        name = f"<code>{e(f)}</code>" + (f" @<code>{e(h)}</code>" if h else "")
+        if h and m: name = f"<a href='{e(f'https://github.com/{m.group(1)}/blob/{h}/{f}')}' target=_blank rel=noopener>{name}</a>"
+        items.append(name + (" (커밋 전)" if _git("status", "--porcelain", "--", f) else ""))
+    return f"<p class=meta>🧮 사용한 코드: {' · '.join(items)}</p>"
 
 def write_article(key, title, body, icon, con=None, *, llm, code):
     """따로 만드는 글 페이지(reports/<key>.html)는 반드시 이 함수로 쓴다. 맨 아래에 댓글 칸이 붙고 DB 의 기존 댓글이 담긴다.
