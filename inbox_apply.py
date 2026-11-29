@@ -95,6 +95,7 @@ def apply_event(con, ev):
     if t == "opinion_action_comment": return O.save_action_comment(con, vid, ev.get("text") or "", "opinion")
     if t == "opinion_action_done": return O.set_done(con, vid, bool(ev.get("on", True)), "opinion")
     if t == "action_report": return AR.request(con, vid, bool(ev.get("on", True)))
+    if t == "action_report_status": return AR.set_status(con, vid, str(ev.get("text") or ""))
     if t == "comment": return C.add(con, vid, ask_ai=bool(ev.get("on")), **json.loads(ev.get("text") or "{}"))
     if t == "comment_ai": return C.request_ai(con, vid)
     return False, f"알 수 없는 종류 {t}"

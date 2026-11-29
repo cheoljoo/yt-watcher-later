@@ -1,5 +1,5 @@
 """의견 저장 서버(로컬 127.0.0.1:8650). nginx 가 /yt_watch_later/api/ 를 여기로 프록시한다.
- POST /action_report {id,on} · /comment {id=페이지,author,text,ai} · /comment_ai {id=댓글} · GET /comments/키 ·
+ POST /action_report {id,on} · /action_report_status {id,text=selected|drop} · /comment {id=페이지,author,text,ai} · /comment_ai {id=댓글} · GET /comments/키 ·
  POST /save {id,text} · /action {id,on} · /action_comment {id,text} · /star {id,on} · /opinion_action {id,on} · /opinion_action_comment {id,text} · /action_done, /opinion_action_done {id,on}
  (POST 는 헤더 X-Token 필요)   GET /opinions, /actions, /opinion_actions, /stars -> JSON
  서비스 서버(role.py 가 service)에서는 저장이 성공할 때마다 inbox 에도 한 줄 쌓는다(개발 서버가 가져가 원본 DB 에 반영).
@@ -21,6 +21,7 @@ POSTS = {
     "/opinion_action_done": ("opinion_action_done", lambda c, v, t, on: O.set_done(c, v, on, "opinion")),
     "/star": ("star", lambda c, v, t, on: O.set_star(c, v, on)),
     "/action_report": ("action_report", lambda c, v, t, on: AR.request(c, v, on)),          # 별도 페이지 생성(LLM) 요청/취소
+    "/action_report_status": ("action_report_status", lambda c, v, t, on: AR.set_status(c, v, t)),   # selected | drop
     "/comment": ("comment", lambda c, v, t, on: C.add(c, v, ask_ai=on, **json.loads(t))),     # v=페이지 키, t={cid,author,body}, on=AI 응답 요청
     "/comment_ai": ("comment_ai", lambda c, v, t, on: C.request_ai(c, v)),                      # v=댓글 id
 }
@@ -68,6 +69,7 @@ class H(BaseHTTPRequestHandler):
             if ok and not path.startswith("/comment"):     # 댓글은 페이지가 열릴 때 API 로 읽으므로 다시 만들 것이 없다
                 try:                       # 해당 페이지 즉시 갱신
                     if path == "/save": O.build(con)
+                    if path == "/action_report_status": AR.build(con)      # 목록·보고서의 배지와 버튼
                     if path == "/star":
                         import highlight; highlight.build(con)
                     else:                  # 액션 페이지는 의견 내용도 보여 주므로 의견 저장 때도 다시 만든다

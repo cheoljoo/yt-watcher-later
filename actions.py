@@ -86,7 +86,7 @@ def _item(r, rep=None):
     label = {"none": "📑 별도 페이지 생성(LLM)", "wait": "⏳ 보고서 생성 요청됨 (누르면 취소)", "failed": "⚠️ 생성 실패 — 다시 요청", "done": ""}[st]
     rp = (f"<button type=button class='ar-btn{' on' if st == 'wait' else ''}' data-st={st}{' hidden' if st == 'done' else ''}>{label}</button>"
           + (f" <a class=ar-link href='{e(rep['path'])}'><b>📑 보고서 보기: {e(rep['title'] or '')} ›</b></a>" if st == 'done' else ''))
-    badge = "<span class=rpb>📑 REPORT</span>" if st == 'done' else ''
+    badge = "<span class=rpb>📑 REPORT</span>" + AR.badge(rep) if st == 'done' else ''
     vid, op, done = r["video_id"], r["kind"] == "opinion", bool(r["done"])
     cat, sub = r["category"] or "기타", r["subtag"] or "기타"
     if vid.startswith("rich:"): link = f"<a href='rich.html#r-{e(vid[5:])}'>부자들 항목으로 가기 ›</a>"
