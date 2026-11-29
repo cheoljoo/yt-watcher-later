@@ -31,7 +31,8 @@ def _rows(con, t):
     return cols, con.execute(f"SELECT {','.join(cols)} FROM {t} ORDER BY {order}")
 
 def _line(cols, row):
-    return json.dumps(dict(zip(cols, row)), ensure_ascii=False, separators=(",", ":"), sort_keys=False)
+    s = json.dumps(dict(zip(cols, row)), ensure_ascii=False, separators=(",", ":"), sort_keys=False)
+    return s.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\u0085")   # 행 하나는 반드시 한 줄
 
 def dump(out=None, con=None):
     out = pathlib.Path(out or DEFAULT); out.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,7 @@ def _files(src, t):
 
 def _read(src, t):
     out = []
-    for p in _files(src, t): out += [l for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    for p in _files(src, t): out += [l for l in p.read_text(encoding="utf-8").split("\n") if l.strip()]   # splitlines() 는 U+2028 등에서도 잘라 복원이 깨진다
     return out
 
 def restore(src, dest):

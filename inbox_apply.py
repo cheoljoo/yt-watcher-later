@@ -77,7 +77,7 @@ def fetch(c, rdir, names, dest):
         r = subprocess.run(_ssh_args(c, "scp") + ["-q", src, str(dest / nm)], capture_output=True, text=True, timeout=300, env=_env(c))
         if r.returncode: raise RuntimeError(f"scp 실패 {nm}: {(r.stderr or r.stdout).strip()[-200:]}")
         evs = []
-        for ln in (dest / nm).read_text(encoding="utf-8").splitlines():
+        for ln in (dest / nm).read_text(encoding="utf-8").split("\n"):
             try: evs.append(json.loads(ln))
             except ValueError: pass
         files.append({"name": nm, "lines": evs})

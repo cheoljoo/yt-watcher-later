@@ -36,6 +36,8 @@ def request(con, vid, on=True):
     if on:
         if not any(con.execute(f"SELECT 1 FROM {t} WHERE video_id=? AND on_flag=1", (vid,)).fetchone() for t in ("actions", "opinion_actions")):
             return False, "액션으로 표시된 항목이 아닙니다"
+        if not any(con.execute(f"SELECT 1 FROM {t} WHERE video_id=? AND TRIM(COALESCE(comment,''))<>''", (vid,)).fetchone() for t in ("actions", "opinion_actions")):
+            return False, "먼저 '직접 해보고 느낀 점' 칸에 질문이나 요청을 쓰고 저장을 누르세요"
         con.execute("""INSERT INTO action_reports(video_id,on_flag,requested_at,attempts,error) VALUES(?,1,?,0,NULL)
                        ON CONFLICT(video_id) DO UPDATE SET on_flag=1, requested_at=excluded.requested_at, attempts=0, error=NULL""", (vid, OPN.now()))
         con.commit()
@@ -174,6 +176,7 @@ PROMPT = """당신은 개인 투자·사업 검토 보고서를 쓰는 조사원
 - 입력에서 이 프로젝트의 페이지·기능·처리 방식을 묻거나 링크를 달라고 하면 직접 파일을 읽어 확인하고 답하세요.
 - project_links: 관련 있거나 요청받은 프로젝트 안의 페이지·파일. path 는 이 폴더 기준 상대 경로(예: reports/rich.html, reports/newbiz_solar.html#k, report.py)로, 실제로 있는 것만. title 은 링크 글자, why 는 한 줄 이유. 없으면 빈 배열.
 - 당신은 파일을 만들거나 고칠 수 없습니다. 새 페이지나 코드 수정이 필요한 요청은 action_plan 에 무엇을 해야 하는지 적으세요.
+- 당신은 코드를 실행할 수 없고 그래프를 그릴 수 없습니다. 백테스트·시뮬레이션을 요청받으면 **직접 계산한 것처럼 수익률·낙폭 수치를 만들지 마세요.** 대신 이 보고서에서는 실행하지 못했다고 summary 와 unknowns 에 밝히고, 백테스트 규칙(자산·비중·국면 판정·기간·비용)과 필요한 데이터, 공개된 백테스트·연구 결과(출처와 조건을 함께, 남의 결과임을 명시)를 적으세요.
 
 이 보고서는 공개 저장소에 올라갑니다. 사람의 실명·연락처·주소·계정·접속 주소 같은 식별 정보는 쓰지 말고, 프로젝트 페이지에서 본 다른 사람의 이름·댓글은 옮기지 마세요.
 
@@ -391,7 +394,9 @@ def how_block():
     c = _cfg()
     model, n = e(c.get("action_report_model") or c.get("model", "sonnet")), int(c.get("action_report_max", 3))
     steps = [
-        ("요청", "항목의 <b>📑 별도 페이지 생성(LLM)</b> 버튼을 누릅니다. 만들기 전에는 다시 눌러 취소할 수 있습니다. 같은 영상의 동영상 액션과 의견 액션은 보고서 하나를 함께 씁니다."),
+        ("① 질문·요청 쓰기", "버튼을 바로 누르지 말고, 먼저 '직접 해보고 느낀 점' 칸에 <b>느낀 점과 함께 보고서에서 더 알고 싶은 질문이나 요청</b>을 적습니다. 여기에 적은 만큼 보고서가 구체적이 됩니다."),
+        ("② 저장", "칸 아래의 <b>저장</b> 버튼을 누릅니다. 저장하지 않은 글은 보고서에 들어가지 않습니다."),
+        ("③ 요청", "그다음 <b>📑 별도 페이지 생성(LLM)</b> 버튼을 누릅니다. 저장한 글이 없거나 고친 글을 저장하지 않았으면 요청되지 않습니다. 만들기 전에는 다시 눌러 취소할 수 있습니다. 같은 영상의 동영상 액션과 의견 액션은 보고서 하나를 함께 씁니다."),
         ("실행 시점", f"매일 01:00 cron 에서 AI 의견을 단 다음에 만듭니다. 한 번에 최대 {n}건이고 남으면 다음 날 이어서 합니다. cron 이 agy 로 돌아도 <b>보고서는 claude({model})</b> 가 씁니다."),
         ("넣어 주는 자료", "영상 요약·배울 점·확인 항목, 나의 의견, 이전 AI 의견, 직접 해보고 느낀 점(저장한 것), 이 영상과 이어진 지표의 최근 값과 그 밖의 추적 지표의 마지막 값."),
         ("조사 방법", "웹 검색 10회 이상, 원문 8건 이상 읽기, 중요한 숫자는 두 곳 이상 대조, 반대 근거 찾기를 지시합니다(지시이며 실제 횟수를 검사하지는 않습니다)."),

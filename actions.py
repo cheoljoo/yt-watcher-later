@@ -46,7 +46,8 @@ function paintMark(x,on){var b=x.querySelector('.ac-mark'),o=x.dataset.k==='opin
 function paintDone(x,done){var b=x.querySelector('.ac-done');b.classList.toggle('on',done);b.setAttribute('aria-pressed',done?'true':'false');b.textContent=done?'✅ Action Done (처리완료)':'Action Done';
  x.classList.toggle('done',done);x.dataset.done=done?'yes':'no'}
 items.forEach(function(x){var vid=x.getAttribute('data-vid'),pre=x.dataset.k==='opinion'?'opinion_':'',ta=x.querySelector('textarea'),m=x.querySelector('.ac-msg');
- x.querySelector('.ac-save').onclick=function(){post(pre+'action_comment',{id:vid,text:ta.value},m)};
+ ta.dataset.saved=ta.value;
+ x.querySelector('.ac-save').onclick=function(){var v=ta.value;post(pre+'action_comment',{id:vid,text:v},m,function(){ta.dataset.saved=v})};
  x.querySelector('.ac-mark').onclick=function(){var on=!this.classList.contains('on');if(!on&&!confirm('액션 표시를 해제할까요? (메모는 보관됩니다)'))return;post(pre+'action',{id:vid,on:on},m,function(){paintMark(x,on)})};
  x.querySelector('.ac-done').onclick=function(){var d=!this.classList.contains('on');post(pre+'action_done',{id:vid,on:d},m,function(){paintDone(x,d)})};
  ta.addEventListener('input',function(){ta.dataset.dirty=1})});
@@ -56,12 +57,15 @@ function paintR(vid,st,path){items.forEach(function(x){if(x.getAttribute('data-v
  b.dataset.st=st;x.dataset.rp=st==='wait'?'wait':'no';b.classList.toggle('on',st==='wait');
  b.textContent=st==='wait'?'⏳ 보고서 생성 요청됨 (누르면 취소)':st==='failed'?'⚠️ 생성 실패 — 다시 요청':'📑 별도 페이지 생성(LLM)'})}
 items.forEach(function(x){var b=x.querySelector('.ar-btn');if(!b)return;b.onclick=function(){var vid=x.getAttribute('data-vid'),on=b.dataset.st!=='wait';
+ if(on){var tas=items.filter(function(y){return y.getAttribute('data-vid')===vid}).map(function(y){return y.querySelector('textarea')}),msg=x.querySelector('.ac-msg');
+  if(tas.some(function(t){return t.value!==t.dataset.saved})){msg.textContent='❌ 고친 글을 먼저 저장하세요 (저장 버튼)';return}
+  if(!tas.some(function(t){return (t.dataset.saved||'').trim()})){msg.textContent="❌ 먼저 '직접 해보고 느낀 점' 칸에 질문이나 요청을 쓰고 저장을 누르세요";x.querySelector('textarea').focus();return}}
  post('action_report',{id:vid,on:on},x.querySelector('.ac-msg'),function(){paintR(vid,on?'wait':'none')})}});
 fetch(API+'action_reports').then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;Object.keys(all).forEach(function(v){paintR(v,all[v].state,all[v].path)});apply()}).catch(function(){});
 [fT,fK,fD,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
 // 페이지가 낡았을 수 있으니 서버의 최신 상태를 받아 맞춘다
 ['video','opinion'].forEach(function(k){fetch(API+(k==='opinion'?'opinion_actions':'actions')).then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;
- items.forEach(function(x){var d=x.dataset.k===k&&all[x.getAttribute('data-vid')];if(!d)return;paintMark(x,d.on);paintDone(x,d.done);var ta=x.querySelector('textarea');if(!ta.dataset.dirty)ta.value=d.comment});apply()}).catch(function(){})});
+ items.forEach(function(x){var d=x.dataset.k===k&&all[x.getAttribute('data-vid')];if(!d)return;paintMark(x,d.on);paintDone(x,d.done);var ta=x.querySelector('textarea');if(!ta.dataset.dirty){ta.value=d.comment;ta.dataset.saved=d.comment}});apply()}).catch(function(){})});
 })();</script>"""
 
 def rows(con):
@@ -96,7 +100,7 @@ def _item(r, rep=None):
             f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
             f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
             + (f" · 처리완료 {e((r['done_at'] or '')[:10])}" if done else "") + f" · {link}</div>{content}"
-            f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요'>{e(r['comment'] or '')}</textarea>"
+            f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요. 액션 보고서를 만들려면 더 알고 싶은 질문·요청도 여기에 적고 저장한 뒤 생성 버튼을 누르세요'>{e(r['comment'] or '')}</textarea>"
             f"<button type=button class=ac-save>저장</button>"
             f"<button type=button class='ac-mark on' aria-pressed=true>{'💬 의견 action' if op else '🎯 직접 해볼 것'} (표시됨)</button>"
             f"<button type=button class='ac-done{' on' if done else ''}' aria-pressed={'true' if done else 'false'}>{'✅ Action Done (처리완료)' if done else 'Action Done'}</button>"

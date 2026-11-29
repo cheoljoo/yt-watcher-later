@@ -26,7 +26,7 @@ def append(type_, vid, text=None, on=None):
     ev = {"id": uuid.uuid4().hex, "ts": D.now(), "type": type_, "vid": vid, "text": text, "on": on, "host": socket.gethostname()}
     with _Lock():
         with open(CUR, "a", encoding="utf-8") as f:
-            f.write(json.dumps(ev, ensure_ascii=False) + "\n"); f.flush(); os.fsync(f.fileno())
+            f.write(json.dumps(ev, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\u0085") + "\n"); f.flush(); os.fsync(f.fileno())
     return ev["id"]
 
 
@@ -47,7 +47,7 @@ def take():
         for p in sorted(DIR.glob("inbox-*.jsonl")):
             if not NAME.match(p.name): continue
             evs = []
-            for ln in p.read_text(encoding="utf-8").splitlines():
+            for ln in p.read_text(encoding="utf-8").split("\n"):        # splitlines() 는 U+2028 등에서도 잘라 입력이 사라진다
                 try: evs.append(json.loads(ln))
                 except ValueError: pass
             out.append({"name": p.name, "lines": evs})
@@ -61,7 +61,7 @@ def peek():
         out = []
         for p in files:
             evs = []
-            for ln in p.read_text(encoding="utf-8").splitlines():
+            for ln in p.read_text(encoding="utf-8").split("\n"):        # splitlines() 는 U+2028 등에서도 잘라 입력이 사라진다
                 try: evs.append(json.loads(ln))
                 except ValueError: pass
             out.append({"name": p.name, "lines": evs})

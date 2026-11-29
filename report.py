@@ -217,6 +217,12 @@ def _recent_subs():
     lk = [(f"linkage_{c['id']}.html", f"└ {c['title']}", c["question"], True) for c in pick(LD.CASES)]
     return nb, len(metas), lk, len(LD.CASES)
 
+def _recent_reports():
+    """(액션 보고서 하위 항목 최근 SITEMAP_RECENT 개, 전체 수)."""
+    con = D.connect()
+    rows = con.execute("SELECT path, title, summary, done_at FROM action_reports WHERE done_at IS NOT NULL ORDER BY done_at DESC").fetchall()
+    return [(e(r["path"]), e(f"└ {r['title'] or '보고서'}"), e(f"{(r['done_at'] or '')[:10]} · {r['summary'] or ''}"[:120]), True) for r in rows[:SITEMAP_RECENT]], len(rows)
+
 def how_block():
     st = [("1️⃣ 수집","재생목록 → yt-dlp<br><small>자막·메타·댓글 (fetch_list, collect, fetcher)</small>"),
           ("2️⃣ 분석","Claude/agy 가 JSON 생성<br><small>요약·분류·배울 점·사업성·확인 항목 (work.py, analyze.py)</small>"),
@@ -226,6 +232,7 @@ def how_block():
           ("6️⃣ 공개","reports/ → nginx<br><small>psncs.iptime.org/yt_watch_later/</small>")]
     flow = '<span class=ar>›</span>'.join(f"<div class=st><b>{a}</b>{b}</div>" for a, b in st)
     biz, n_biz, cases, n_cases = _recent_subs()
+    reps, n_reps = _recent_reports()
     tree = [("📊 지표", [("indicators.html", "📊 지표 대시보드", "설명·시세·의미·매크로 (AI 표기)"),
                          ("indicator_trends.html", "📉 지표 추이", "날짜별 그래프·중요한 날(주별 큰 일)·상황 설명"),
                          ("linkage.html", f"🔗 지표 연결(복합지수) · 전체 {n_cases}개", f"이어진 지표를 묶어 분석하는 사례 모음 · 아래는 최근 {len(cases)}개")] + cases +
@@ -234,12 +241,12 @@ def how_block():
                             ("kimyoungik.html", "🎓 김영익 교수", "교재+영상: 국면별 비중·점검 지표·지금 상태(매일 갱신)"),
                             ("seojunsik.html", "🏛️ 서준식 교수", "채권형 주식 계산기·자산배분 원칙·금리 기준·지금 상태")]),
             ("💡 New Business", [("newbiz.html", f"💡 New Business · 전체 {n_biz}개", f"사업 아이템 조사 모음(목록·요약) · 아래는 최근 {len(biz)}개")] + biz),
+            ("📑 액션 보고서", [("action_report_list.html", f"📑 액션 보고서 · 전체 {n_reps}개", f"액션에서 요청해 AI 가 조사·작성한 보고서 모음 · 아래는 최근 {len(reps)}개")] + reps),
             ("💰 부자들", [("rich.html", "💰 부자들", "한국 부자들의 투자 방법 매일 3개(10억~100억 2 + 100억 초과~300억 1)")]),
             ("✅ 나의 확인 사항", [("checks_pending.html", "⏳ 앞으로 확인할 것", "확인 예정 항목(예상이 맞을 때/틀릴 때 포함)"),
                                ("checks_done.html", "✅ 확인한 것", "판정 결과(주제·신호·기간 선택)"),
                                ("opinions.html", "💬 나와 AI 의견", "내가 남긴 의견과 AI 의견"),
                                ("actions.html", "🎯 액션", "직접 해봐야 할 것(동영상·나의 의견)과 처리완료"),
-                               ("action_report_list.html", "📑 액션 보고서", "액션에서 요청해 AI 가 조사·작성한 별도 보고서 모음", True),
                                ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세")]),
             ("📈 나의 성향", [("stats.html", "📈 시청 성향", "많이 보는 채널·인물(주제별 TOP30)"),
                             ("stats_channels.html", "📺 모든 채널", "시청한 모든 채널")]),
