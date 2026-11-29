@@ -12,7 +12,8 @@ New Business·지표 연결·투자 방식 정리처럼 내용이 git 의 코드
 
 액션 보고서(`action_report.py`)는 `action_reports/` 에 만들고 git 에 자동 commit·push 한다(사용자 결정: 저장소가 공개이고 의견·느낀 점이 함께 공개됨을 알고 있음). 그 밖의 의견·댓글·DB 내용은 git 에 올리지 않는다.
 
-목록 페이지와 DB 로 만드는 페이지(영상 카드·지표·확인 항목·부자들 등)에는 댓글 칸을 붙이지 않는다.
+목록 페이지와 DB 로 만드는 페이지(영상 카드·지표·확인 항목·부자들 등)에는 댓글 칸을 붙이지 않는다. 예외: 액션 보고서(`reports/action_reports/`)는 글 페이지이므로 같은 댓글 칸을 붙인다(키 `ar_<파일 이름>`, git 의 `action_reports/` 원본에는 넣지 않음).
+사람이 읽는 긴 글 HTML 을 새 종류로 만들면 DB 로 만들더라도 댓글 칸(`comments.block`)을 붙인다. 하위 폴더 페이지는 `base='../'` 를 준다.
 
 ## 사용자 입력을 새로 추가할 때
 `opinion_server.py` 의 `POSTS`, `inbox.TYPES`, `inbox_apply.apply_event` 를 함께 고친다. 하나라도 빠지면 서비스 서버의 입력이 개발 서버 DB 에 반영되지 않는다.

@@ -11,11 +11,17 @@ MAX_BODY, MAX_AUTHOR = 3000, 30
 CHUNK, PAGE_TEXT_MAX = 3, 30000          # 댓글마다 조사하므로 한 작업에 조금씩
 
 
+def file_of(page, out=None):
+    """댓글 키 → 만들어진 페이지 파일. 'ar_<이름>' 은 하위 폴더의 액션 보고서, 나머지는 reports/<키>.html."""
+    import report as R
+    base = pathlib.Path(out or R.OUT)
+    return base / "action_reports" / f"{page[3:]}.html" if page.startswith("ar_") else base / f"{page}.html"
+
+
 def title_of(page, out=None):
     """댓글을 달 수 있는 페이지면 제목, 아니면 None. 목록을 따로 두지 않고, 만들어진 reports/<page>.html 에 댓글 칸이 있는지로 판단한다."""
-    import report as R
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(page or "")): return None
-    f = pathlib.Path(out or R.OUT) / f"{page}.html"
+    f = file_of(page, out)
     if not f.exists(): return None
     s = f.read_text(encoding="utf-8")
     if f"id=pc data-page='{page}'" not in s: return None
@@ -64,8 +70,7 @@ def pending(con):
 
 def page_text(page, out=None):
     """만들어 둔 reports/<page>.html 의 글자만(그림·스크립트 제외). 파일이 없으면 빈 문자열."""
-    import report as R
-    f = pathlib.Path(out or R.OUT) / f"{page}.html"
+    f = file_of(page, out)
     if not f.exists(): return ""
     s = re.sub(r"(?is)<(script|style|svg)\b.*?</\1>", " ", f.read_text(encoding="utf-8"))
     s = re.sub(r"(?i)</(p|li|h\d|tr|section|figure|div)>|<br\s*/?>", "\n", s)
@@ -99,13 +104,13 @@ CSS = """<style>.pc .it{border-top:1px solid var(--bd);padding:10px 0}.pc .tx{wh
 
 JS = """<script>(function(){
 var root=document.getElementById('pc');if(!root)return;
-var page=root.dataset.page,list=root.querySelector('.pc-list'),nm=root.querySelector('.pc-name'),ta=root.querySelector('textarea'),msg=root.querySelector('.pc-msg'),TK='ytwl_token',NK='ytwl_author';
+var base=root.dataset.base||'',page=root.dataset.page,list=root.querySelector('.pc-list'),nm=root.querySelector('.pc-name'),ta=root.querySelector('textarea'),msg=root.querySelector('.pc-msg'),TK='ytwl_token',NK='ytwl_author';
 function get(k){try{return localStorage.getItem(k)||''}catch(x){return ''}}
 function set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(x){}}
 function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n}
 function when(s){return (s||'').replace('T',' ').slice(0,16)}
 function post(path,body,cb){var t=get(TK);if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;set(TK,t)}
- fetch('api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
+ fetch(base+'api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
   if(p[0]==401){set(TK,'');cb(false,'토큰이 맞지 않습니다. 다시 눌러 입력하세요');return}cb(p[1].ok,p[1].message)}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
 function draw(rows){list.textContent='';root.querySelector('.pc-n').textContent=rows.length;
  if(!rows.length)list.appendChild(el('p','meta','아직 댓글이 없습니다.'));
@@ -114,7 +119,7 @@ function draw(rows){list.textContent='';root.querySelector('.pc-n').textContent=
   else if(r.ai_requested)it.appendChild(el('div','meta','⏳ AI 응답 대기 중 — 다음 새벽 실행에서 달립니다'));
   else{var b=el('button','','🤖 AI 응답 요청'),m=el('span','meta');b.type='button';b.onclick=function(){m.textContent='요청 중…';post('comment_ai',{id:r.id},function(ok,t){m.textContent=(ok?'✅ ':'❌ ')+t;if(ok)load()})};it.appendChild(b);it.appendChild(m)}
   list.appendChild(it)})}
-function load(){fetch('api/comments/'+encodeURIComponent(page)).then(function(r){return r.ok?r.json():null}).then(function(rows){if(rows)draw(rows)}).catch(function(){})}
+function load(){fetch(base+'api/comments/'+encodeURIComponent(page)).then(function(r){return r.ok?r.json():null}).then(function(rows){if(rows)draw(rows)}).catch(function(){})}
 var btns=[].slice.call(root.querySelectorAll('.pc-add'));
 btns.forEach(function(b){b.onclick=function(){var author=nm.value.trim(),text=ta.value.trim();
  if(!author){msg.textContent='❌ 작성자 이름을 적어 주세요';nm.focus();return}if(!text){msg.textContent='❌ 댓글 내용을 적어 주세요';ta.focus();return}
@@ -125,11 +130,11 @@ nm.value=get(NK);draw(JSON.parse(document.getElementById('pc-data').textContent)
 })();</script>"""
 
 
-def block(page, con=None):
-    """페이지 맨 아래에 붙이는 댓글 칸. 지금 DB 의 댓글을 담아 두고, 열 때 저장 서버에서 최신 것을 다시 읽는다."""
+def block(page, con=None, base=""):
+    """페이지 맨 아래에 붙이는 댓글 칸. 지금 DB 의 댓글을 담아 두고, 열 때 저장 서버에서 최신 것을 다시 읽는다. base 는 하위 폴더 페이지에서 reports/ 로 올라가는 경로(예: '../')."""
     con = con or D.connect()
     data = json.dumps(rows(con, page), ensure_ascii=False).replace("<", "\\u003c")
-    return (CSS + f"<section class='card pc' id=pc data-page='{e(page)}'><h3>💬 댓글 (<span class=pc-n>0</span>)</h3>"
+    return (CSS + f"<section class='card pc' id=pc data-page='{e(page)}' data-base='{e(base)}'><h3>💬 댓글 (<span class=pc-n>0</span>)</h3>"
             "<p class=meta>누구나 이름을 적고 여러 개 남길 수 있습니다. <b>AI 응답 요청</b>을 누른 댓글에만 다음 새벽 실행에서 AI 가 답합니다. 저장하려면 토큰이 필요하고, 저장한 댓글은 화면에서 고치거나 지울 수 없습니다.</p>"
             "<div class=pc-list></div><div style='margin-top:12px'><input class=pc-name maxlength=30 placeholder='작성자 이름' aria-label='작성자 이름'>"
             f"<textarea maxlength={MAX_BODY} placeholder='댓글 또는 질문' aria-label='댓글'></textarea>"
