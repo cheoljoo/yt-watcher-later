@@ -58,7 +58,7 @@ LEGEND = "<p class=meta>신호등: 🟢 예상 적중 · 🟡 부분 적중 · �
 
 def _light(c):
     if c["status"] in LIGHT: return LIGHT[c["status"]]
-    return ("🟠", "확인 필요") if c["check_date"] <= D.today() else ("⏳", "대기")
+    return ("🟠", "확인 필요") if c["check_date"] < D.today() else ("⏳", "대기")
 
 def _rows(rows, done=None, filt=False, attr=None):
     """확인 항목 표 — 대기/완료 모두 같은 열: 신호등, 확인일, 대상, 예상, 출처 영상, 확인한 날·결과·의견."""
@@ -120,10 +120,10 @@ sels.forEach(function(s){s.onchange=apply});apply()})();
 def build_checks(con):
     today = D.today()
     pend = con.execute(SEL + " WHERE c.status='pending' ORDER BY c.check_date, c.id").fetchall()
-    due = [c for c in pend if c["check_date"] <= today]
+    due = [c for c in pend if c["check_date"] < today]          # 당일 항목은 다음 새벽에 확인
     body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b> · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
     import listfilter as LF
-    state = lambda c: "due" if c["check_date"] <= today else "wait"
+    state = lambda c: "due" if c["check_date"] < today else "wait"
     attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타")
     body += LF.bar([("topic", "🏷️ 주제", LF.topics([(c["category"], c["subtag"]) for c in pend], CAT_ORDER, CAT_ICON)),
                     ("state", "🚦 상태", [("due", "🟠 지금 확인 필요"), ("wait", "⏳ 대기")]),

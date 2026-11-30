@@ -328,7 +328,38 @@ def llama(symbol, back=None):
         return sorted(total.items()) or None
     except Exception: return None
 
-SOURCES = ("yahoo", "fred", "kofia", "multpl", "ecos", "rone", "krx", "sec", "llama")           # 자동으로 값을 받을 수 있는 출처
+# ── 브라질 (중앙은행 SGS · 재무부 국채 가격표, 키 불필요) ─────────────────
+def bcb(symbol, back=None):
+    """브라질 중앙은행 SGS. symbol = 계열 번호. 432 = 기준금리(Selic 목표, 일간), 13522 = 소비자물가(IPCA) 최근 12개월 상승률(월간, 날짜는 해당 월 1일)."""
+    today = datetime.date.today(); start = today - datetime.timedelta(days=max(back or 0, 1100))
+    t = _get(f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{int(symbol)}/dados?formato=json&dataInicial={start:%d/%m/%Y}&dataFinal={today:%d/%m/%Y}")
+    try:
+        rows = sorted((datetime.datetime.strptime(x["data"], "%d/%m/%Y").date().isoformat(), float(x["valor"])) for x in json.loads(t))
+        return [(d, v) for d, v in rows if d <= today.isoformat()] or None          # 기준금리는 다음 회의일까지 미래 날짜가 붙어 올 수 있다
+    except Exception: return None
+
+TESOURO_CSV = ("https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/"
+               "796d2059-14e9-44e3-80c9-2d9e30b405c1/download/PrecoTaxaTesouroDireto.csv")
+
+def tesouro(symbol, back=None):
+    """브라질 재무부 Tesouro Direto 의 고정금리 이자지급 국채(NTN-F) 매수 금리(%). symbol = 목표 만기(년).
+    날짜마다 남은 만기가 목표에 가장 가까운 채권을 고른다(7년 미만만 있는 날은 건너뜀). 채권이 바뀌는 날 작은 단차가 생길 수 있다."""
+    try:
+        want = float(symbol) * 365.25
+        since = datetime.date.today() - datetime.timedelta(days=max(back or 0, 200))
+        with urllib.request.urlopen(urllib.request.Request(TESOURO_CSV, headers=UA), timeout=120) as r: text = r.read().decode("latin-1")
+        day = lambda s: datetime.datetime.strptime(s, "%d/%m/%Y").date()
+        best = {}
+        for row in csv.reader(io.StringIO(text), delimiter=";"):
+            if row[0] != "Tesouro Prefixado com Juros Semestrais": continue
+            base = day(row[2])
+            if base < since: continue
+            left = (day(row[1]) - base).days; v = float(row[3].replace(",", "."))
+            if left >= 7 * 365 and v > 0 and (base not in best or abs(left - want) < best[base][0]): best[base] = (abs(left - want), v)
+        return sorted((d.isoformat(), v) for d, (_, v) in best.items()) or None
+    except Exception: return None
+
+SOURCES = ("yahoo", "fred", "kofia", "multpl", "ecos", "rone", "krx", "sec", "llama", "bcb", "tesouro")           # 자동으로 값을 받을 수 있는 출처
 
 def fetch(source, symbol, back=None):
     """back: 며칠 전까지의 이력을 받을지(1회성 이력 채우기). 없으면 평소처럼 최근 값만."""
@@ -336,6 +367,8 @@ def fetch(source, symbol, back=None):
     if source == "fred": return fred(symbol, back)
     if source == "kofia": return kofia(symbol, back)
     if source == "llama": return llama(symbol, back)
+    if source == "bcb": return bcb(symbol, back)
+    if source == "tesouro": return tesouro(symbol, back)
     if source == "ecos": return ecos(symbol, back)
     if source == "rone": return rone(symbol, back)
     if source == "sec": return sec(symbol, back)

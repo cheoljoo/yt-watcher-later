@@ -177,7 +177,7 @@ def backlog_block(con):
 
 def build_day(con, day):
     vs = con.execute("SELECT * FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (day,)).fetchall()
-    due = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.status='pending' AND c.check_date<=? ORDER BY c.check_date", (day,)).fetchall()
+    done = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? AND c.status!='pending' ORDER BY c.check_date, c.id", (day[:10],)).fetchall()
     g = grouped(vs)
     body = f"<h1>🗓️ {e(day)} 처리 리포트</h1><p class=meta>영상 {len(vs)}개 · 카테고리별 → 비슷한 주제(2단계 태그)별 → 업로드일 오래된 순 · <a href='index.html'>🏠 홈</a></p>"
     import report_extra
@@ -185,7 +185,9 @@ def build_day(con, day):
     if day[:10] == D.today(): body += backlog_block(con)
     toc = "".join(f"<a class=chip href='#c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} {sum(len(x) for _, x in subs)}</a>" for i, (c, subs) in enumerate(g))
     body += f"<p>{toc}</p>"
-    if due: body += "<section class='card due'><h3>⏰ 확인 시점이 도래한 항목</h3>" + checks_table(due, True) + "</section>"
+    body += f"<section class='card due'><h3>✅ {e(day[:10])}에 확인한 항목 ({len(done)})</h3>"
+    body += checks_table(done, True) if done else "<p class=meta>이날 확인한 항목이 없습니다.</p>"
+    body += "</section>"
     for i, (c, subs) in enumerate(g):
         body += f"<h2 class=cat-h id='c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} <span class=meta>({sum(len(x) for _, x in subs)})</span></h2>"
         for t, items in subs:
@@ -272,7 +274,8 @@ def build_all(con):
     for d in days:
         n, cats = con.execute("SELECT count(*), group_concat(DISTINCT category) FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)).fetchone()
         who = ", ".join(r[0] or "-" for r in con.execute("SELECT DISTINCT owner FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)))
-        rows += f"<tr><td><a href='{d}.html'>{d}</a><td>{n}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(','))}</tr>"
+        nck = con.execute("SELECT count(*) FROM checks WHERE checked_at=? AND status!='pending'", (d[:10],)).fetchone()[0]    # 날짜 페이지의 '확인한 항목' 수와 같다
+        rows += f"<tr><td><a href='{d}.html'>{d}</a><td>{n}<td>{nck}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(','))}</tr>"
     pend = con.execute("SELECT count(*) FROM checks WHERE status='pending'").fetchone()[0]
     last = D.today()          # 오늘 새벽 실행에서 처리된 것만 홈에 보여준다(지난 날의 것은 확인한 것·나와 AI 의견 페이지에서 찾아 본다)
     yday = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? ORDER BY c.check_date, c.id", (last,)).fetchall()
@@ -285,14 +288,15 @@ def build_all(con):
     body += backlog_block(con)
     import opinions as OPN
     opn = OPN.day_block(con, last, {c["video_id"] for c in yday})
-    if yday: body += f"<section class=card><h3>✅ 어제 확인한 항목 ({len(yday)})</h3><p class=meta>확인일이 어제까지인 항목을 {e(last[:10])} 새벽 실행에서 AI가 판정한 결과입니다. 오늘 날짜 항목은 내일 새벽에 확인합니다.</p>" + checks_table(yday, True) + opn + "</section>"
-    elif opn: body += f"<section class=card><h3>💬 오늘 달린 AI 의견</h3>{opn}</section>"
+    body += f"<section class=card><h3>✅ 어제 확인한 항목 ({len(yday)})</h3><p class=meta>확인일이 어제까지인 항목을 {e(last[:10])} 새벽 실행에서 AI가 판정한 결과입니다. 오늘 날짜 항목은 내일 새벽에 확인합니다.</p>"
+    body += checks_table(yday, True) if yday else f"<p class=meta>{e(last[:10])}에 확인한 항목이 없습니다.</p>"
+    body += opn + "</section>"
     import action_report as ARP
     body += ARP.home_block(con, last)
     import rich as RICHP
     body += RICHP.home_block(con)
     if late: body += f"<section class='card due'><h3>🟠 확인일이 지났지만 아직 확인 못 한 항목 ({len(late)})</h3><p class=meta>사용량 한도 등으로 못 한 것은 다음 실행에서 이어서 확인합니다.</p>" + checks_table(late, True) + "</section>"
-    body += f"<table id=runs><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>저장한 사람<th>카테고리</tr>{rows}</table>"
+    body += f"<table id=runs><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>확인한 수<th>저장한 사람<th>카테고리</tr>{rows}</table>"
     (OUT / "index.html").write_text(page("WL 리포트", body), encoding="utf-8")
     import report_extra; report_extra.build(con)
     import stats; stats.build(con)

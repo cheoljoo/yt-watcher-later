@@ -15,7 +15,7 @@ import argparse, datetime, hashlib, json, pathlib, shutil, sys
 from jsonschema import Draft202012Validator
 import db as D
 import main as M
-import opinions as OP, indicators as I, autocheck as A, events as EVT, rich as RICH, comments as CM, report, export_json
+import opinions as OP, indicators as I, autocheck as A, events as EVT, rich as RICH, comments as CM, report, export_json, linkfix
 from analyze import SCHEMA as VIDEO_SCHEMA, build_request, CATEGORIES
 import track as TRACK
 from fetcher import collect_many, write_log
@@ -245,6 +245,7 @@ def cmd_submit(a):
         print("스키마 검증 실패 — 고쳐서 다시 제출하세요:", file=sys.stderr)
         for e in errs[:6]: print(f"  - {'/'.join(map(str, e.path)) or '(최상위)'}: {e.message[:200]}", file=sys.stderr)
         sys.exit(2)
+    data = linkfix.fix(data)                  # 검색 도구의 임시 중계 주소 -> 원문 주소 (저장하기 전에)
     msg = ""
     if kind == "video":
         d = json.loads((COL / f"{t['keys'][0]}.json").read_text(encoding="utf-8"))
@@ -284,6 +285,8 @@ def cmd_status(a):
 
 def cmd_finish(a):
     con = D.connect()
+    done, left = linkfix.sweep(con)           # 저장 때 못 바꾼 중계 주소 다시 시도
+    if done or left: print(f"출처 주소: 원문으로 바꾼 칸 {done} · 중계 주소가 남은 칸 {left}", flush=True)
     report.build_all(con); print("JSON:", export_json.export(con), export_json.export(con, "data/watchlater_full.json", True), flush=True)
     import dbbackup                                     # 백업 폴더가 있으면(= 사용 설정) DB 를 텍스트로 덤프. 실패해도 실행은 계속
     if dbbackup.DEFAULT.exists():

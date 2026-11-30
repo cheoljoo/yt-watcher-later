@@ -9,6 +9,7 @@ claude 가 웹을 깊게 조사해 상세 보고서를 쓴다. 영상(또는 부
 action_reports/ 의 파일은 만들 때 한 번만 쓰고 git 에 자동 commit·push 한다(저장소가 공개 — 의견·느낀 점이 공개되는 것을 알고 사용자가 정함).
 psncs 등에서 화면에 보이는 reports/action_reports/ 는 DB 로 매번 다시 만든다."""
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import cronreport
 from html import escape as e
 import db as D
 import opinions as OPN
@@ -234,6 +235,7 @@ def plan_claude(prompt, body, model):
                            input=body, capture_output=True, text=True, timeout=900, cwd=td, env=claude_env())
     try: j = json.loads(r.stdout)
     except ValueError: j = None
+    cronreport.add_claude(j, "액션 보고서 설계")
     if r.returncode != 0 or not j or j.get("is_error"):
         msg = str((j or {}).get("result") or r.stderr or r.stdout)[-500:]
         raise (A.UsageLimit if _is_limit(msg, j) else RuntimeError)(msg)
@@ -271,6 +273,7 @@ def call_claude(body, model):
                            input=body, capture_output=True, text=True, timeout=TIMEOUT, cwd=td, env=claude_env())
     try: j = json.loads(r.stdout)
     except ValueError: j = None
+    cronreport.add_claude(j, "액션 보고서 작성")
     if r.returncode != 0 or not j or j.get("is_error"):
         msg = str((j or {}).get("result") or r.stderr or r.stdout)[-500:]
         raise (A.UsageLimit if _is_limit(msg, j) else RuntimeError)(msg)

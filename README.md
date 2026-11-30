@@ -254,6 +254,15 @@ Apache License 2.0 — [LICENSE](LICENSE) 참고.
 - 자막 429 도 병렬 수 조절 신호로 쓴다. agy 로 영상 내용을 기술시켜 자막 대신 쓰는 방식은 시험 결과 영상 본문을 읽지 못해 채택하지 않았다.
 - **폴백**: yt-dlp 가 자막을 못 받으면(429 포함, 진행 중 라이브 제외) `youtube-transcript-api` 로 한 번 더 시도한다. 받으면 `transcript_lang` 이 `ko (transcript-api)` 처럼 출처가 구분되어 저장되고, 그래도 실패하면 위의 meta_only(설명·댓글 기반) 경로로 이어진다.
 
+## cron 점검과 AI 사용량 (cronreport.py, 스킬 yt-cron-check)
+- Claude Code(이 프로젝트 안)에서 "cron 에서 yt 잘 동작했는지 확인해주세요" 또는 `/yt-cron-check` → 실행 결과, Claude·agy 토큰 수와 합계, 그 실행이 쓴 5시간·7일 사용률(%)을 표로 보여 준다.
+- `run_skill.sh` 가 AI 호출 전후에 `claude -p /usage`·`agy -p /usage` 값을, 세션·액션 보고서마다 토큰을 `logs/usage.jsonl` 에 기록한다. %는 끝 − 시작이라 같은 계정의 다른 사용이 섞이며, 기록 전의 실행은 %를 알 수 없다.
+- 직접 보기: `uv run cronreport.py report --psncs`
+
+## 지표 자료원과 AI 출처 주소
+- 브라질: 기준금리·IPCA 는 브라질 중앙은행 SGS(`bcb`), 10년물 금리는 재무부 Tesouro Direto(`tesouro`), 헤알 환율은 Yahoo. 재무부 사이트는 사내망에서 직접 접속이 막혀 프록시가 있는 환경에서만 받아진다.
+- agy 의 웹 검색이 주는 Google 중계 주소는 `linkfix.py` 가 저장할 때 원문 주소로 바꾼다(못 바꾸면 그대로 두고 `work.py finish` 때 다시 시도).
+
 ## 실행 결과 메일 (mailreport.py)
 
 실행이 끝나면 바뀐 내용(새 영상·분석·받은 입력·의견·확인 판정·표별 변화·새 커밋)을 HTML 메일(라이트/다크)로 보내고 로그를 첨부한다.
