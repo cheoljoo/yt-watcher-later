@@ -4,10 +4,11 @@
   uv run mailreport.py --dry /tmp/m.html     # 보내지 않고 HTML 만 저장
   uv run mailreport.py --since '2026-01-01 01:00:00' --log logs/run-x.log --exit 0    # run_skill.sh 가 호출하는 모양
 
-보내는 곳은 역할에 따라 다르다. 설정은 프로젝트 폴더의 .env (KEY=VALUE, 심볼릭 링크도 됨, git 에 올리지 않음)
+보내는 곳은 역할에 따라 다르다. 개발 서버는 회사 릴레이로 보내고, Gmail 설정(GMAIL_SENDER·GMAIL_APP_PASSWORD)이 있으면 같은 메일을 Gmail 로도 보낸다. 설정은 프로젝트 폴더의 .env (KEY=VALUE, 심볼릭 링크도 됨, git 에 올리지 않음)
   개발 서버(dev)    : 사내 SMTP 릴레이(인증 없음)   SMTP_HOST, SMTP_PORT(기본 25), MAIL_FROM, MAIL_TO
   서비스 서버(service): Gmail(SSL 465)             GMAIL_SENDER, GMAIL_APP_PASSWORD, GMAIL_TO(없으면 GMAIL_SENDER). MAIL_TO 는 쓰지 않음
   공통(선택)        : REPORT_URL(메일의 '리포트 열기' 링크)
+메일에는 '실행 환경'(sysinfo.py: 컴퓨터 이름, IP, 작업 폴더, git, 실행 계정)을 함께 적는다.
 MAIL_TO 는 쉼표로 여러 명. 설정이 없으면 보내지 않고 넘어간다. 메일 실패는 실행 결과에 영향을 주지 않는다."""
 import argparse, collections, datetime, gzip, html, pathlib, re, smtplib, sqlite3, subprocess, sys
 from email.message import EmailMessage
@@ -110,7 +111,16 @@ def section(title, items):
             f'<div style="font-weight:700;margin-bottom:6px">{html.escape(title)} ({len(items)})</div>{body}{more}</div>')
 
 
-def build(diff, names, label, status, meta, problems, commits, report_url):
+def environment(items):
+    """sysinfo.collect() 결과 → '실행 환경' 칸."""
+    if not items: return ""
+    rows = "".join(f'<tr><td style="padding:4px 10px 4px 0;vertical-align:top;white-space:nowrap">{html.escape(k)}</td>'
+                   f'<td style="padding:4px 0;word-break:break-all">{"<br>".join(html.escape(str(x)) for x in v)}</td></tr>' for k, v in items)
+    return (f'<div class="card" style="background:#ffffff;border:1px solid #e4e7ec;border-radius:10px;padding:14px 16px;margin:0 0 12px">'
+            f'<div style="font-weight:700;margin-bottom:6px">실행 환경</div><table style="font-size:13px;border-collapse:collapse">{rows}</table></div>')
+
+
+def build(diff, names, label, status, meta, problems, commits, report_url, env_items=None):
     added = lambda t: diff.get(t, ([], [], 0))[0]
     touched = lambda t: diff.get(t, ([], [], 0))[0] + diff.get(t, ([], [], 0))[1]
     name = lambda vid: link(names.get(vid, (vid, ""))[1], esc(names.get(vid, (vid, ""))[0], 120))
@@ -150,6 +160,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url):
         body += (f'<div class="card" style="background:#ffffff;border:1px solid #e4e7ec;border-radius:10px;padding:14px 16px;margin:0 0 12px">'
                  f'<div style="font-weight:700;margin-bottom:6px">DB 표별 변화 (+추가 ~수정 -삭제)</div><table style="font-size:13px;border-collapse:collapse">{table}</table></div>')
     else: body += small("DB 에 바뀐 내용이 없습니다.")
+    body += environment(env_items)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
 <style>
@@ -218,8 +229,19 @@ def send(conf, service, subject, page, files):
             s.login(sender, conf["GMAIL_APP_PASSWORD"].replace(" ", "")); s.send_message(msg)
     else:
         with smtplib.SMTP(conf["SMTP_HOST"], int(conf.get("SMTP_PORT") or 25), timeout=60) as s: s.send_message(msg)
-    print(f"메일 보냄: 받는 사람 {len(to)}명 · 첨부 {len(files)}개 · {subject}")
+    print(f"메일 보냄({'Gmail' if service else '사내 릴레이'}): 받는 사람 {len(to)}명 · 첨부 {len(files)}개 · {subject}")
     return True
+
+
+def deliver(conf, service, subject, page, files):
+    """서비스 서버는 Gmail 한 곳. 개발 서버는 회사 릴레이, 그리고 Gmail 설정이 있으면 Gmail 에도. 한쪽이 실패해도 다른 쪽은 보낸다. 반환: 한 곳이라도 보냈는지."""
+    ways = [service]
+    if not service and conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD"): ways.append(True)
+    sent = False
+    for gmail in ways:
+        try: sent = send(conf, gmail, subject, page, files) or sent
+        except Exception as e: print(f"메일 발송 실패({'Gmail' if gmail else '사내 릴레이'}): {e!r}")
+    return sent
 
 
 def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, started=None):
@@ -239,14 +261,19 @@ def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, st
         m, s = divmod(max(0, int((now - begin).total_seconds())), 60)
         meta = f"cron 시작 {begin:%Y-%m-%d %H:%M:%S} · 끝(메일 보냄) {now:%Y-%m-%d %H:%M:%S} · 걸린 시간 {m}분 {s}초 · 종료코드 {exit_code}"
     commits, head = new_commits()
-    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""))
+    env_items = None
+    try:
+        import dbbackup, sysinfo
+        env_items = sysinfo.collect(conf.get("REPORT_URL", ""), " — ".join(role.raw_role()), dbbackup.DEFAULT)
+    except Exception as e: print(f"실행 환경 정보 생략: {e!r}")
+    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""), env_items)
     page = redact(page, hide)
     summary = " · ".join(f"{k} {n}" for k, n in counts if n) or "새 내용 없음"
     subject = f"[yt-watcher-later][{role.label()}] {status} · {summary} ({now:%Y-%m-%d})"
     if dry:
         pathlib.Path(dry).write_text(page, encoding="utf-8")
         print(f"[dry] {dry} 저장 · 제목: {subject} · 첨부 {[n for n, _ in attachments(log, start, hide, tail)]}"); return False
-    sent = send(conf, service, subject, page, attachments(log, start, hide, tail))
+    sent = deliver(conf, service, subject, page, attachments(log, start, hide, tail))
     if sent:
         LAST_HEAD.parent.mkdir(parents=True, exist_ok=True); LAST_HEAD.write_text(head + "\n", encoding="utf-8")
     return sent
