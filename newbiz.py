@@ -6,7 +6,7 @@
 import importlib
 from html import escape as e
 
-ARTICLES = ["newbiz_solar", "newbiz_land"]
+ARTICLES = ["newbiz_solar", "newbiz_land", "newbiz_gov"]
 
 # 그래프 색: 검증한 순서(파랑·주황·청록·노랑). 밝은/어두운 화면에서 각각 다른 단계를 쓴다.
 CSS = """<style>
