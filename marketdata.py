@@ -2,6 +2,7 @@
 금융투자협회 FreeSIS(고객예탁금·신용융자 잔고 등 증시 자금).
 반환: [(YYYY-MM-DD, 값), ...] 오래된 순. 실패하면 None."""
 import csv, datetime, io, json, time, urllib.request, urllib.parse
+import hubdata
 
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yt-watcher-later"}
 
@@ -15,6 +16,9 @@ def _get(url, tries=3, ua=UA):
 
 def yahoo(symbol, back=None):
     """back: 며칠 전부터 받을지(1회성 이력 채우기용). 없으면 최근 6개월."""
+    since = (datetime.date.today() - datetime.timedelta(days=back or 183)).isoformat()
+    shared = hubdata.yahoo_daily(symbol, since)
+    if shared: return shared
     rng = "range=6mo" if not back else f"period1={int(time.time()) - back * 86400}&period2={int(time.time()) + 172800}"
     t = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?{rng}&interval=1d")
     try:
@@ -29,6 +33,8 @@ YOY = {"CPIAUCSL", "CPILFESL", "PCEPI", "PCEPILFE", "M2SL", "WALCL", "GDPC1", "I
 
 def fred(series, back=None):
     start = (datetime.date.today() - datetime.timedelta(days=max(900, back or 0))).isoformat()
+    shared = hubdata.series("fred", series + ("|pc1" if series in YOY else ""), start)
+    if shared: return shared
     t = _get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={urllib.parse.quote(series)}&cosd={start}{'&transformation=pc1' if series in YOY else ''}", ua={"User-Agent": "curl/8.5.0"})
     try:
         rows = [(d, float(v)) for d, v in list(csv.reader(io.StringIO(t)))[1:] if v not in ("", ".")]
@@ -55,14 +61,18 @@ def ecos(symbol, back=None):
     """한국은행 ECOS(인증키 필요: ~/.config/yt-watcher-later/env 의 ECOS_API_KEY). symbol = "통계표/주기/항목1[/항목2..][|옵션...]"
     주기 M(월)·Q(분기)·D(일)·A(연). 옵션: diff = 전기 대비 증감, yoy = 월간 전년동월비(%), ma3 = 3기간 이동평균, scale=배율, minus=항목코드(같은 통계표·주기의 다른 항목을 날짜별로 뺌: 금리 스프레드),
     예) 901Y062/M/P63AC , 151Y005/M/11100A0|diff|scale=0.001 , 817Y002/D/010300000|minus=010200000 (회사채 AA- 3년 − 국고채 3년)"""
-    key = secret("ECOS_API_KEY")
-    if not key: return None
+    key = secret("ECOS_API_KEY")        # hub 가 받으면 쓰지 않는다(직접 받을 때만)
+    if not key and hubdata.hub() is None: return None
     try:
         main, *opts = symbol.split("|"); stat, cyc, *items = main.split("/")
         today = datetime.date.today(); back_d = today - datetime.timedelta(days=max(back or 0, 1100 if cyc in ("M", "Q", "A") else 200) + (400 if "yoy" in opts else 0))
         fmt = {"M": lambda d: d.strftime("%Y%m"), "D": lambda d: d.strftime("%Y%m%d"), "A": lambda d: d.strftime("%Y"),
                "Q": lambda d: f"{d.year}Q{(d.month - 1) // 3 + 1}"}[cyc]
         def fetch_rows(its):
+            first_month = (back_d.month - 1) // 3 * 3 + 1 if cyc == "Q" else 1 if cyc == "A" else back_d.month
+            since = f"{back_d:%Y-%m-%d}" if cyc == "D" else f"{back_d.year}-{first_month:02d}-01"
+            shared = hubdata.series("ecos", "/".join([stat, cyc, *its]), since)
+            if shared: return shared
             t = _get(f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/10000/{stat}/{cyc}/{fmt(back_d)}/{fmt(today)}/" + "/".join(its))
             rows = []
             for r in json.loads(t)["StatisticSearch"]["row"]:
@@ -228,6 +238,7 @@ def _krx_session():
     import requests
     i, p = secret("KRX_ID"), secret("KRX_PW")
     if not (i and p): return None
+    hubdata.install_krx()                       # 간격·하루 상한·차단 중지를 모든 프로젝트와 함께 지킨다
     s = requests.Session(); H = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.krx.co.kr/contents/MDC/MDI/mdiLoader"}
     base = "https://data.krx.co.kr/contents/MDC/COMS/client/MDCCOMS001D1.cmd"
     s.get("https://data.krx.co.kr/contents/MDC/COMS/client/MDCCOMS001.cmd", headers=H, timeout=20)

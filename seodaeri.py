@@ -33,7 +33,11 @@ def do_import(con):
 
 
 def _yahoo(symbol, rng):
-    import marketdata as M
+    import hubdata, marketdata as M
+    days = {"1mo": 31, "3mo": 92, "6mo": 183, "1y": 365, "2y": 730, "5y": 1826, "10y": 3652}.get(rng)
+    if days:
+        shared = hubdata.yahoo_daily(symbol, (datetime.date.today() - datetime.timedelta(days=days)).isoformat())
+        if shared: return shared
     t = M._get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range={rng}&interval=1d")
     res = json.loads(t)["chart"]["result"][0]
     off = res["meta"].get("gmtoffset", 0)
@@ -47,6 +51,8 @@ def refresh(con):
             rows = _yahoo(sym, rng)
         except Exception as ex:
             print(f"  {name} 가격 갱신 실패: {ex}"); continue
+        if rows:   # 받은 기간 전체를 새 값으로 바꾼다 (예전 방식은 서머타임 구간의 날짜가 하루 어긋난 행이 남았다)
+            con.execute("DELETE FROM research_prices WHERE symbol=? AND date BETWEEN ? AND ?", (name, rows[0][0], rows[-1][0]))
         con.executemany("INSERT OR REPLACE INTO research_prices VALUES(?,?,?)", [(name, d, round(c, 4)) for d, c in rows])
         print(f"  {name}: {len(rows)}일, 최근 {rows[-1]}")
     con.commit()

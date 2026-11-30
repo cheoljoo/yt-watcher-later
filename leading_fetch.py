@@ -9,6 +9,7 @@
 import csv, datetime, io, json, sys, time, urllib.parse
 import db as D
 import marketdata as M
+import hubdata
 
 DDL = """CREATE TABLE IF NOT EXISTS leading_series(sid TEXT, date TEXT, value REAL, PRIMARY KEY(sid, date));
 CREATE TABLE IF NOT EXISTS leading_meta(sid TEXT PRIMARY KEY, name TEXT, unit TEXT, source TEXT, symbol TEXT, n INTEGER, first TEXT, last TEXT, fetched_at TEXT);"""
@@ -70,11 +71,15 @@ def monthly(rows, how):
 
 
 def _fred(series):
+    shared = hubdata.series("fred", series, "1990-01-01")
+    if shared: return shared
     t = M._get(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={urllib.parse.quote(series)}&cosd=1990-01-01", ua={"User-Agent": "curl/8.5.0"})
     return [(d, float(v)) for d, v in list(csv.reader(io.StringIO(t)))[1:] if v not in ("", ".")]
 
 
 def _yahoo(sym):
+    shared = hubdata.series("yahoo_monthly", sym, "2000-01-01", "close")
+    if shared: return shared
     t = M._get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?period1=946684800&period2={int(time.time()) + 172800}&interval=1mo")     # range=max 는 옛 구간이 분기 단위로 성겨서 시작·끝을 직접 지정
     res = json.loads(t)["chart"]["result"][0]
     off = res["meta"].get("gmtoffset", 0)
@@ -84,14 +89,16 @@ def _yahoo(sym):
 
 
 def _ecos(symbol):
-    key = M.secret("ECOS_API_KEY")
-    if not key: raise RuntimeError("ECOS_API_KEY 없음")
     main, *opts = symbol.split("|"); stat, cyc, item = main.split("/")
-    t = M._get(f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/1000/{stat}/{cyc}/199001/202612/{item}")
-    rows = []
-    for r in json.loads(t)["StatisticSearch"]["row"]:
-        if r["DATA_VALUE"] in (None, ""): continue
-        p = r["TIME"]; rows.append((f"{p[:4]}-{p[4:6]}-01", float(r["DATA_VALUE"])))
+    rows = hubdata.series("ecos", main, "1990-01-01") if cyc == "M" else None
+    if not rows:
+        key = M.secret("ECOS_API_KEY")
+        if not key: raise RuntimeError("ECOS_API_KEY 없음")
+        t = M._get(f"https://ecos.bok.or.kr/api/StatisticSearch/{key}/json/kr/1/1000/{stat}/{cyc}/199001/202612/{item}")
+        rows = []
+        for r in json.loads(t)["StatisticSearch"]["row"]:
+            if r["DATA_VALUE"] in (None, ""): continue
+            p = r["TIME"]; rows.append((f"{p[:4]}-{p[4:6]}-01", float(r["DATA_VALUE"])))
     for o in opts:
         if o.startswith("scale="): rows = [(d, v * float(o[6:])) for d, v in rows]
     return rows

@@ -97,6 +97,11 @@ def gen_values(con, st):
     try:
         import leading_fetch; leading_fetch.run_if_stale()      # 선행지수 페이지용 장기 시계열(하루 한 번)
     except Exception as ex: print(f"   선행지수 시계열 갱신 실패: {ex}", file=sys.stderr)
+    try:
+        import hubdata
+        n = hubdata.publish()                                    # 오늘 기록한 값을 공용 DB 에도 (hub 가 없으면 건너뜀)
+        if n: print(f"   공용 DB(hub)에 {n}행 반영", file=sys.stderr)
+    except Exception as ex: print(f"   공용 DB 반영 실패(계속): {ex}", file=sys.stderr)
 
 def gen_meaning(con, st):
     gen_values(con, st)

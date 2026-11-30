@@ -55,7 +55,9 @@ def _month(ts, off=0):
 
 def fetch_asset(symbol):
     """{YYYY-MM: 월말 수정종가}."""
-    import marketdata as M
+    import hubdata, marketdata as M
+    found = hubdata.rows("yahoo_monthly", symbol)
+    if found: return {r["date"][:7]: r.get("adj_close", r.get("close")) for r in found}
     t = M._get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?period1=946684800&period2={int(time.time()) + 172800}&interval=1mo")
     res = json.loads(t)["chart"]["result"][0]
     off = res["meta"].get("gmtoffset", 0)
