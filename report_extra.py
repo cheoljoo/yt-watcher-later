@@ -52,6 +52,8 @@ def _vlink(c):
     d = c["processed_date"]
     return nosc(c["video_id"]) + (f"<a href='{d}.html#v-{e(c['video_id'])}'>{e((c['title'] or '')[:46])}</a>" if d else e((c["title"] or "")[:46]))
 
+import evalscore as S
+
 LIGHT = {"confirmed": ("🟢", "예상 적중"), "partial": ("🟡", "부분 적중"), "refuted": ("🔴", "예상 빗나감"),
          "unknown": ("⚪", "판단 불가")}
 LEGEND = "<p class=meta>신호등: 🟢 예상 적중 · 🟡 부분 적중 · 🔴 예상 빗나감 · ⚪ 판단 불가 · 🟠 확인 시점 지남(미확인) · ⏳ 아직 때가 아님</p>"
@@ -60,7 +62,7 @@ def _light(c):
     if c["status"] in LIGHT: return LIGHT[c["status"]]
     return ("🟠", "확인 필요") if c["check_date"] < D.today() else ("⏳", "대기")
 
-def _rows(rows, done=None, filt=False, attr=None):
+def _rows(rows, done=None, filt=False, attr=None, vscore=None):
     """확인 항목 표 — 대기/완료 모두 같은 열: 신호등, 확인일, 대상, 예상, 출처 영상, 확인한 날·결과·의견."""
     h = f"<table class=num{' id=ck' if filt else ''}><tr><th>신호<th>📅 확인일<th>🎯 대상<th>🔎 확인할 것 / 영상의 예상<th>🎬 출처 영상<th>✅ 확인한 날 · 결과 · 의견</tr>"
     for c in rows:
@@ -69,7 +71,10 @@ def _rows(rows, done=None, filt=False, attr=None):
             res = f"<b>{e(c['checked_at'][:10])}</b><br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> <span class=meta>{e(c['reason'] or '')}</span>"
         else: res = "<span class=meta>아직 확인 전</span>" + (f"<br><span class=meta>{e(c['reason'])}</span>" if c["reason"] else "")
         at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}'") if filt else ""
-        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}<td>{res}</tr>"
+        vs = (vscore or {}).get(c["video_id"])
+        if at and vscore is not None: at += f" data-sc='{'' if vs is None else vs}'"
+        vtx = f"<br><span class=meta>🎯 영상 적중 {vs}점</span>" if vs is not None else ""
+        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}{vtx}<td>{res}</tr>"
     return h + "</table>"
 
 SEL = "SELECT c.*, v.title, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS processed_date FROM checks c LEFT JOIN videos v ON v.id=c.video_id"
@@ -100,7 +105,7 @@ def _done_filter(dn):
     sig = opt("all", "모두") + "".join(opt(k, f"{ic} {tx}") for k, (ic, tx) in LIGHT.items())
     rec = opt("all", "모두") + "".join(opt(d, t) for d, t in ((0, "오늘"), (7, "최근 1주일"), (30, "최근 1개월"), (90, "최근 3개월"), (180, "최근 6개월"), (365, "최근 1년")))
     return (f"<div class=bar><label>🏷️ 주제 <select class=fk data-k=t id=f-topic>{topic}</select></label><label>🚦 신호 <select class=fk data-k=s id=f-sig>{sig}</select></label>"
-            f"<label>📅 기간(확인한 날) <select class=fk data-k=r id=f-recent>{rec}</select></label></div>")
+            f"<label>📅 기간(확인한 날) <select class=fk data-k=r id=f-recent>{rec}</select></label>{S.range_inputs('fk-num')}</div>")
 
 _DONE_JS = """<script>(function(){
 var rows=[].slice.call(document.querySelectorAll('#ck tr[data-st]')),sels=[].slice.call(document.querySelectorAll('select.fk')),info=document.getElementById('ck-info');
@@ -112,7 +117,10 @@ function match(x,k,v){if(v==='all')return true;
  if(k==='s')return x.dataset.st===v;
  return x.dataset.d>=co(v)}
 sels.forEach(function(s){var k=s.dataset.k;[].forEach.call(s.options,function(o){var n=0,m=0;rows.forEach(function(x){if(match(x,k,o.value)){n++;if(x.dataset.d===td)m++}});o.textContent=o.dataset.l+' ('+n+')-'+m})});
-function apply(){var n=0;rows.forEach(function(x){var ok=sels.every(function(s){return match(x,s.dataset.k,s.value)});x.hidden=!ok;if(ok)n++});
+var nums=[].slice.call(document.querySelectorAll('input.fk-num'));
+function inRange(x){return nums.every(function(i){if(i.value==='')return true;var s=x.dataset.sc;return s!==''&&(i.dataset.k==='min'?+s>=+i.value:+s<=+i.value)})}
+nums.forEach(function(i){i.oninput=function(){apply()}});
+function apply(){var n=0;rows.forEach(function(x){var ok=inRange(x)&&sels.every(function(s){return match(x,s.dataset.k,s.value)});x.hidden=!ok;if(ok)n++});
  info.textContent='조건에 맞는 항목 '+n+'개 / 전체 '+rows.length+'개'}
 sels.forEach(function(s){s.onchange=apply});apply()})();
 </script>"""
@@ -134,8 +142,12 @@ def build_checks(con):
     (OUT / "checks_pending.html").write_text(page("앞으로 확인할 것", body, "⏳"), encoding="utf-8")
     dn = con.execute(SEL + " WHERE c.status!='pending' ORDER BY c.checked_at DESC, c.id").fetchall()
     body = f"<h1>✅ 확인한 것</h1><p class=meta>확인 {len(dn)}개 · 확인한 날짜 최신순 · 선택 칸 옆 숫자는 (해당 개수)-오늘 확인된 개수 · <a href='index.html'>🏠 홈</a> · <a href='checks_pending.html'>‹ 앞으로 확인할 것</a></p>" + LEGEND
+    per_video = S.by_video(con)
+    body += S.summary(S.tally(per_video, list(per_video)))
+    vscore = {vid: S.score(t, 1)[0] for vid, t in per_video.items()}
+    body += "<p class=meta>‘적중 점수 이상·이하’는 항목이 나온 <b>출처 영상</b>의 적중 점수(그 영상의 판정 결과 전체)로 거릅니다.</p>"
     body += _done_filter(dn)
-    body += f"<p class=meta id=ck-info></p><section class=card>{_rows(dn, filt=True) if dn else '<p class=meta>아직 없습니다.</p>'}</section>"
+    body += f"<p class=meta id=ck-info></p><section class=card>{_rows(dn, filt=True, vscore=vscore) if dn else '<p class=meta>아직 없습니다.</p>'}</section>"
     body += _count_table(con, False)
     import opinions as OPN
     (OUT / "checks_done.html").write_text(page("확인한 것", OPN.LIST_CSS + body + _DONE_JS, "✅"), encoding="utf-8")

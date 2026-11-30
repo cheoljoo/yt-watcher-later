@@ -1,6 +1,7 @@
 """처리 날짜별 HTML 리포트 생성 (reports/YYYY-MM-DD.html, reports/index.html)."""
 import json, pathlib, html
 import db as D
+import evalscore
 from html import escape as e
 
 OUT = pathlib.Path("reports")
@@ -135,7 +136,9 @@ def card(con, v):
         h += f"<h2>🧭 매크로 국면</h2><p><b>{e(v['macro_phase'])}</b><br><span class=meta>{e(v['macro_phase_reason'] or '')}</span></p>"
         ind = L(v["indicators_to_watch"])
         if ind: h += "<h2>📊 봐야 할 지표</h2><ul>" + "".join(f"<li><b>{e(i['name'])}</b> — {e(i['why'])}</li>" for i in ind) + "</ul>"
-    if chk: h += "<h2>⏳ 나중에 확인할 것</h2>" + checks_table(chk)
+    if chk:
+        t = evalscore.tally({vid: {st: sum(1 for c in chk if c["status"] == st) for st in {c["status"] for c in chk}}}, [vid])
+        h += f"<h2>⏳ 나중에 확인할 것 <span class=meta style='font-weight:400'>— {evalscore.line(t)}</span></h2>" + checks_table(chk)
     h += other_runs(con, v)
     if ppl: h += "<h2>🧑 등장 인물</h2><ul>" + "".join(f"<li>{e(p['name'])} <span class=meta>{e(p['role'])}</span></li>" for p in ppl) + "</ul>"
     if lks: h += "<h2>🔗 언급된 소스/링크</h2><ul>" + "".join(f"<li>[{e(l['kind'])}] <a href='{e(l['url'])}'>{e(l['url'])}</a> <span class=meta>{e(l['context'])}</span></li>" for l in lks) + "</ul>"
