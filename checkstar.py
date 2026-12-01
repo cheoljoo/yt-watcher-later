@@ -25,6 +25,14 @@ def label(on):
     return "★ 중요" if on else "☆ 중요"
 
 
+FILTER = [("y", "★ 별표"), ("n", "☆ 별표 없는 것")]      # 목록 페이지의 '별표' 선택 칸(모두는 선택 칸이 붙인다)
+
+
+def flag(cid):
+    """목록 행의 data-f-star 값. 브라우저에서 별표가 바뀌면 ASSETS 가 같은 속성을 고친다."""
+    return "y" if cid in on_ids() else "n"
+
+
 def button(cid):
     on = cid in on_ids()
     return f"<br><button type=button class='ck-star{' on' if on else ''}' data-ck='{int(cid)}' aria-pressed={'true' if on else 'false'}>{label(on)}</button><span class='ck-msg meta'></span>"
@@ -56,8 +64,9 @@ var API='api/',TK='ytwl_token';
 function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
 function all(){return [].slice.call(document.querySelectorAll('.ck-star'))}
 function counts(){[].forEach.call(document.querySelectorAll('.ck-count'),function(c){var n=c.closest('details,section').querySelectorAll('.ck-star.on').length;c.textContent=n?' · ★ 중요 '+n+'개':''})}
-function paint(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'★ 중요':'☆ 중요';var r=b.closest('tr');if(r)r.classList.toggle('ck-on',on)}
-function same(id,on){all().forEach(function(b){if(b.dataset.ck===id)paint(b,on)});counts()}      // 같은 항목이 한 페이지에 두 번 나와도 함께 바뀐다
+function paint(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'★ 중요':'☆ 중요';var r=b.closest('tr');if(r){r.classList.toggle('ck-on',on);r.setAttribute('data-f-star',on?'y':'n')}}
+function changed(refilter){document.dispatchEvent(new CustomEvent('ck-stars',{detail:{refilter:refilter}}))}      // 별표 선택 칸이 있는 목록이 듣는다
+function same(id,on){all().forEach(function(b){if(b.dataset.ck===id)paint(b,on)});counts();changed(false)}      // 방금 누른 행은 숨기지 않는다(잘못 누른 것을 되돌릴 수 있게)      // 같은 항목이 한 페이지에 두 번 나와도 함께 바뀐다
 all().forEach(function(b){paint(b,b.classList.contains('on'))});counts();
 document.addEventListener('click',function(ev){var b=ev.target.closest&&ev.target.closest('.ck-star');if(!b)return;
  var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
@@ -66,5 +75,5 @@ document.addEventListener('click',function(ev){var b=ev.target.closest&&ev.targe
   .then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
    if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}m.textContent='❌ 토큰이 맞지 않습니다. 다시 눌러 입력하세요';return}
    if(p[1].ok){same(id,on);m.textContent=''}else m.textContent='❌ '+p[1].message}).catch(function(){m.textContent='❌ 저장 서버에 연결하지 못했습니다'})});
-fetch(API+'check_stars').then(function(r){return r.ok?r.json():null}).then(function(s){if(!s)return;all().forEach(function(b){paint(b,!!s[b.dataset.ck])});counts()}).catch(function(){});
+fetch(API+'check_stars').then(function(r){return r.ok?r.json():null}).then(function(s){if(!s)return;all().forEach(function(b){paint(b,!!s[b.dataset.ck])});counts();changed(true)}).catch(function(){});
 })();</script>"""

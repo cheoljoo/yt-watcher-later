@@ -73,7 +73,9 @@ function shift(n){var d=new Date();d.setDate(d.getDate()+n);return ymd(d)}
 function match(g,s){var v=s.value;if(v==='all')return true;var x=g.els[0];
  if(s.dataset.k==='_r')return s.dataset.ahead?g.d<=shift(+v):g.d>=shift(-v);
  return (x.getAttribute('data-f-'+s.dataset.k)||'').split('|').indexOf(v)>=0}
-sels.forEach(function(s){[].forEach.call(s.options,function(o){if(o.value==='all')return;var keep=s.value;s.value=o.value;var n=groups.filter(function(g){return match(g,s)}).length;s.value=keep;o.textContent=o.dataset.l+' ('+n+')'})});
+function recount(){sels.forEach(function(s){[].forEach.call(s.options,function(o){if(o.value==='all')return;var keep=s.value;s.value=o.value;var n=groups.filter(function(g){return match(g,s)}).length;s.value=keep;o.textContent=o.dataset.l+' ('+n+')'})})}
+recount();
+document.addEventListener('ck-stars',function(ev){recount();if(ev.detail.refilter)apply()});      // 확인 항목 별표(checkstar)가 바뀌면
 function apply(){var view=groups.filter(function(g){return sels.every(function(s){return match(g,s)})});
  if(so){var sg=so.value==='asc'?1:-1;groups.slice().sort(function(a,b){return a.d<b.d?-sg:a.d>b.d?sg:a.i-b.i}).forEach(function(g){g.els.forEach(function(x){x.parentNode.appendChild(x)})});
   view.sort(function(a,b){return a.d<b.d?-sg:a.d>b.d?sg:a.i-b.i})}

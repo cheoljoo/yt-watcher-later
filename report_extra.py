@@ -71,7 +71,7 @@ def _rows(rows, done=None, filt=False, attr=None, vscore=None):
         if c["checked_at"]:
             res = f"<b>{e(c['checked_at'][:10])}</b><br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> <span class=meta>{e(c['reason'] or '')}</span>"
         else: res = "<span class=meta>아직 확인 전</span>" + (f"<br><span class=meta>{e(c['reason'])}</span>" if c["reason"] else "")
-        at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}'") if filt else ""
+        at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}' data-f-star='{checkstar.flag(c['id'])}'") if filt else ""
         vs = (vscore or {}).get(c["video_id"])
         if at and vscore is not None: at += f" data-sc='{'' if vs is None else vs}'"
         vtx = f"<br><span class=meta>🎯 영상 적중 {vs}점</span>" if vs is not None else ""
@@ -104,8 +104,9 @@ def _done_filter(dn):
         topic += opt(f"c:{c}", f"{CAT_ICON.get(c, '📌')} {c}")
         for sb in sorted(subs[c], key=lambda k: (-subs[c][k], k)): topic += opt(f"s:{c}/{sb}", f"\u00a0\u00a0└ {sb}")
     sig = opt("all", "모두") + "".join(opt(k, f"{ic} {tx}") for k, (ic, tx) in LIGHT.items())
+    star = opt("all", "모두") + "".join(opt(v, t) for v, t in checkstar.FILTER)
     rec = opt("all", "모두") + "".join(opt(d, t) for d, t in ((0, "오늘"), (7, "최근 1주일"), (30, "최근 1개월"), (90, "최근 3개월"), (180, "최근 6개월"), (365, "최근 1년")))
-    return (f"<div class=bar><label>🏷️ 주제 <select class=fk data-k=t id=f-topic>{topic}</select></label><label>🚦 신호 <select class=fk data-k=s id=f-sig>{sig}</select></label>"
+    return (f"<div class=bar><label>🏷️ 주제 <select class=fk data-k=t id=f-topic>{topic}</select></label><label>🚦 신호 <select class=fk data-k=s id=f-sig>{sig}</select></label><label>⭐ 별표 <select class=fk data-k=m id=f-star>{star}</select></label>"
             f"<label>📅 기간(확인한 날) <select class=fk data-k=r id=f-recent>{rec}</select></label>{S.range_inputs('fk-num')}</div>")
 
 _DONE_JS = """<script>(function(){
@@ -116,14 +117,17 @@ function co(v){var d=new Date();d.setDate(d.getDate()-(+v));return ymd(d)}
 function match(x,k,v){if(v==='all')return true;
  if(k==='t'){var p=v.slice(0,2),q=v.slice(2);return p==='c:'?x.dataset.c===q:x.dataset.s===q}
  if(k==='s')return x.dataset.st===v;
+ if(k==='m')return x.getAttribute('data-f-star')===v;
  return x.dataset.d>=co(v)}
-sels.forEach(function(s){var k=s.dataset.k;[].forEach.call(s.options,function(o){var n=0,m=0;rows.forEach(function(x){if(match(x,k,o.value)){n++;if(x.dataset.d===td)m++}});o.textContent=o.dataset.l+' ('+n+')-'+m})});
+function recount(){sels.forEach(function(s){var k=s.dataset.k;[].forEach.call(s.options,function(o){var n=0,m=0;rows.forEach(function(x){if(match(x,k,o.value)){n++;if(x.dataset.d===td)m++}});o.textContent=o.dataset.l+' ('+n+')-'+m})})}
+recount();
 var nums=[].slice.call(document.querySelectorAll('input.fk-num'));
 function inRange(x){return nums.every(function(i){if(i.value==='')return true;var s=x.dataset.sc;return s!==''&&(i.dataset.k==='min'?+s>=+i.value:+s<=+i.value)})}
 nums.forEach(function(i){i.oninput=function(){apply()}});
 function apply(){var n=0;rows.forEach(function(x){var ok=inRange(x)&&sels.every(function(s){return match(x,s.dataset.k,s.value)});x.hidden=!ok;if(ok)n++});
  info.textContent='조건에 맞는 항목 '+n+'개 / 전체 '+rows.length+'개'}
-sels.forEach(function(s){s.onchange=apply});apply()})();
+sels.forEach(function(s){s.onchange=apply});apply();
+document.addEventListener('ck-stars',function(ev){recount();if(ev.detail.refilter)apply()})})();
 </script>"""
 
 def build_checks(con):
@@ -133,8 +137,9 @@ def build_checks(con):
     body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b>(오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인) · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
     import listfilter as LF
     state = lambda c: "due" if c["check_date"] < today else "wait"
-    attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타")
-    body += LF.bar([("topic", "🏷️ 주제", LF.topics([(c["category"], c["subtag"]) for c in pend], CAT_ORDER, CAT_ICON)),
+    attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타", star=checkstar.flag(c["id"]))
+    body += LF.bar([("star", "⭐ 별표", checkstar.FILTER),
+                    ("topic", "🏷️ 주제", LF.topics([(c["category"], c["subtag"]) for c in pend], CAT_ORDER, CAT_ICON)),
                     ("state", "🚦 상태", [("due", "🟠 지금 확인 필요"), ("wait", "⏳ 대기")]),
                     ("kind", "🎯 대상 종류", [(k, f"{KIND_ICON.get(k, '')} {k}") for k, _ in LF.counted(c["kind"] or "기타" for c in pend)])],
                    date_label="확인일", ahead=True, sort=(("asc", "확인일 빠른 순"), ("desc", "확인일 늦은 순")))
