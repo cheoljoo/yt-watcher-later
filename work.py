@@ -35,6 +35,8 @@ def load_state():
     if st.get("date") != D.today(): st = {"date": D.today(), "attempted": {}, "total_submitted": 0}
     st.setdefault("attempted", {}); st.setdefault("budget", 250000); st.setdefault("used", 0)
     st.setdefault("round_submitted", 0); st.setdefault("last", "more")
+    run = os.environ.get("YT_RUN")                      # 실행(run_skill.sh)이 바뀌면 확인 판정 몫을 새로 센다(수집 없이 다시 실행해도)
+    if run and st.get("run") != run: st["run"] = run; st["attempted"].pop("check", None)
     return st
 
 def save_state(st):
@@ -86,7 +88,7 @@ def gen_enrich(con, st):
     for ch in chunks(names, I.CHUNK): write_task("enrich", ch, I.ENRICH_PROMPT, "\n".join(ch))
 
 def gen_map(con, st):
-    due = A.due_checks(con); A.prepare(con, due)            # 확인 대상도 출처 매핑 대상에 포함
+    due = A.due_this_run(con); A.prepare(con, due)          # 확인 대상도 출처 매핑 대상에 포함
     names = [r[0] for r in con.execute("SELECT name FROM indicators WHERE mapped_at IS NULL") if r[0] not in tried(st, "map")]
     for ch in chunks(names, I.CHUNK): write_task("map", ch, I.MAP_PROMPT, "\n".join(ch))
 
@@ -115,7 +117,7 @@ def gen_phase(con, st):
     if key: write_task("phase", ["phase"], I.phase_prompt(today), "\n".join(key))
 
 def gen_check(con, st):
-    due = [c for c in A.due_checks(con, A.CHECK_PER_RUN * 3) if str(c["id"]) not in tried(st, "check")]
+    due = A.due_this_run(con, tried(st, "check"))
     if not due: return
     items = A.build_items(con, due)
     for ch in chunks(items, A.CHUNK): write_task("check", [i for i, _ in ch], A.PROMPT, "\n".join(t for _, t in ch))

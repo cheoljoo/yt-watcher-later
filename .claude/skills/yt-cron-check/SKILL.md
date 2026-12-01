@@ -9,7 +9,7 @@ yt-watcher-later 프로젝트의 cron(`run_skill.sh`) 실행 한 번을 점검�
 ## 절차
 
 1. 프로젝트 폴더에서 `uv run cronreport.py report --psncs` 를 실행한다(인자로 실행 이름을 받았으면 `--run <이름>`). 이 출력이 근거의 전부이자 출발점이다.
-2. 출력에서 이상해 보이는 것만 더 확인한다.
+2. 출력에서 이상해 보이는 것만 더 확인한다. 확인 판정은 실행 한 번에 `checks_per_run`(config.toml)개까지라서 확인일이 지난 대기 항목이 남는 것은 정상이다(남은 수만 알린다).
    - 종료 줄이 없거나 `stalled`, 문제 로그 줄 → `logs/run-<이름>.log`, `logs/daily.log`, `logs/collect-<날짜>.log`, `logs/agy-session-*.jsonl`
    - 이번에 달린 AI 의견·댓글 답(DB `opinions.ai_reply`, `page_comments.ai_reply`) 중 1~2건을 읽는다. 질문에 답했는지, "이미 되어 있다"·"맞습니다" 같은 단정이 DB·자료와 맞는지(예: "추적 중"이라는데 지표에 값이 없음) 확인한다.
    - psncs 의 코드 커밋·DB 갱신 시각이 개발 서버와 어긋나는지.

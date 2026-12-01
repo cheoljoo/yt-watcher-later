@@ -1,15 +1,15 @@
 """의견 저장 서버(로컬 127.0.0.1:8650). nginx 가 /yt_watch_later/api/ 를 여기로 프록시한다.
  POST /action_report {id,on} · /action_report_status {id,text=selected|drop} · /comment {id=페이지,author,text,ai} · /comment_ai {id=댓글} · GET /comments/키 ·
- POST /save {id,text} · /action {id,on} · /action_comment {id,text} · /star {id,on} · /opinion_action {id,on} · /opinion_action_comment {id,text} · /action_done, /opinion_action_done {id,on}
- (POST 는 헤더 X-Token 필요)   GET /opinions, /actions, /opinion_actions, /stars -> JSON
+ POST /save {id,text} · /action {id,on} · /action_comment {id,text} · /star {id,on} · /check_star {id=확인항목,on} · /opinion_action {id,on} · /opinion_action_comment {id,text} · /action_done, /opinion_action_done {id,on}
+ (POST 는 헤더 X-Token 필요)   GET /opinions, /actions, /opinion_actions, /stars, /check_stars -> JSON
  서비스 서버(role.py 가 service)에서는 저장이 성공할 때마다 inbox 에도 한 줄 쌓는다(개발 서버가 가져가 원본 DB 에 반영).
 토큰: ~/.config/yt-watcher-later/token (프로젝트 밖, git 에 올리지 않음).   실행: uv run opinion_server.py"""
 import hmac, json, os, pathlib, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import db as D, opinions as O, comments as C, action_report as AR, inbox, role
+import db as D, opinions as O, comments as C, action_report as AR, checkstar as CS, inbox, role
 
 PORT = int(os.environ.get("OPINION_PORT", "8650"))
-GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions": O.opinion_actions_json, "/stars": O.stars_json, "/action_reports": AR.all_json}
+GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions": O.opinion_actions_json, "/stars": O.stars_json, "/check_stars": CS.stars_json, "/action_reports": AR.all_json}
 # 경로 -> (inbox 이벤트 종류, DB 에 반영하는 함수(con, id, text, on))
 POSTS = {
     "/save": ("opinion", lambda c, v, t, on: O.save_mine(c, v, t)),
@@ -20,6 +20,7 @@ POSTS = {
     "/opinion_action_comment": ("opinion_action_comment", lambda c, v, t, on: O.save_action_comment(c, v, t, "opinion")),
     "/opinion_action_done": ("opinion_action_done", lambda c, v, t, on: O.set_done(c, v, on, "opinion")),
     "/star": ("star", lambda c, v, t, on: O.set_star(c, v, on)),
+    "/check_star": ("check_star", lambda c, v, t, on: CS.set_star(c, v, on)),              # 확인 항목의 중요 별표(v=checks.id)
     "/action_report": ("action_report", lambda c, v, t, on: AR.request(c, v, on)),          # 별도 페이지 생성(LLM) 요청/취소
     "/action_report_status": ("action_report_status", lambda c, v, t, on: AR.set_status(c, v, t)),   # selected | drop
     "/comment": ("comment", lambda c, v, t, on: C.add(c, v, ask_ai=on, **json.loads(t))),     # v=페이지 키, t={cid,author,body}, on=AI 응답 요청
@@ -66,7 +67,7 @@ class H(BaseHTTPRequestHandler):
             if ok and role.role() == "service":     # 개발 서버로 보낼 입력을 inbox 에 쌓는다(분리 전 legacy 에서는 쌓지 않음 — 이미 같은 DB 가 원본)
                 try: inbox.append(etype, vid, text=text, on=on)
                 except Exception as ex: print("inbox 기록 실패:", ex, flush=True)
-            if ok and not path.startswith("/comment"):     # 댓글은 페이지가 열릴 때 API 로 읽으므로 다시 만들 것이 없다
+            if ok and not path.startswith("/comment") and path != "/check_star":     # 댓글·확인 항목 별표는 페이지가 열릴 때 API 로 읽으므로 다시 만들 것이 없다
                 try:                       # 해당 페이지 즉시 갱신
                     if path == "/save": O.build(con)
                     if path == "/action_report_status": AR.build(con)      # 목록·보고서의 배지와 버튼

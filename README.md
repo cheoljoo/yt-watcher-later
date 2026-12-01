@@ -176,10 +176,12 @@ PSNCS_PORT=22443
 | `report.py` | 일별 HTML 리포트 (카테고리 → 주제 → 업로드일 순) |
 | `stats.py` | 시청 성향 분석 페이지(`stats.html`): 많이 보는 채널·자주 나오는 인물 (DB만 사용, 리포트 생성 끝에 실행) |
 | `highlight.py` | 인상 깊은 영상 모음(`highlights.html`): 영상 카드의 ☆ 버튼으로 별표(`stars` 표)를 단 영상이 보인다. `/yt-highlight URL` 스킬이 상세 분석을 만들어 `submit` 하면 자동으로 별표가 달린다 (별표만 단 영상은 일일 리포트 요약 카드로 보임) |
+| `checkstar.py` | 확인 항목의 중요 별표(`check_stars` 표). 홈·날짜별 리포트·앞으로 확인할 것·확인한 것 페이지(영상 카드를 같이 쓰는 날짜·주제별 보기 포함)의 항목마다 ☆ 중요 버튼이 있고, 누른 항목은 ★ 표시와 노란 배경으로 보인다. 날짜별 리포트의 '확인한 항목'은 접혀 있고 제목에 별표 수가 나온다. 별표한 확인 대기 항목은 영상을 다시 분석해도 지우지 않는다 |
 | `opinions.py` / `opinion_server.py` | 영상 카드의 '나의 의견' 칸 → 저장 서버(127.0.0.1:8650, nginx `/yt_watch_later/api/`, 토큰 `~/.config/yt-watcher-later/token`, systemd 사용자 서비스 `yt-opinion`) → `opinions`·`actions`·`opinion_actions`·`stars` 표(💬 의견·🎯 직접 해보기·💬 의견 action·⭐ 인상 깊은 영상 버튼). `actions.html`(`actions.py`)은 동영상/나의 의견 액션을 주제·종류·처리완료(Action Done)·페이지당 개수로 골라 본다. cron 이 AI 의견을 채우고 `opinions.html`(나와 AI 의견)을 만든다 |
 | `comments.py` | 별도 페이지(New Business 글·지표 연결 사례·선행지수·투자 방식) 아래의 댓글 칸. 작성자 이름을 적고 여러 개 남기며, **AI 응답 요청**을 누른 댓글만 cron(`work.py` 의 `comment` 단계)이 웹을 검색해 답한다(나의 의견에 대한 AI 의견도 같은 방식). `page_comments` 표(백업에 포함), 저장은 `opinion_server.py`(`/comment`, `/comment_ai`, `GET /comments/<페이지>`) → inbox → 개발 서버 DB. 새 글 페이지는 `report.write_article()` 로 쓰면 댓글 칸이 자동으로 붙는다(`CLAUDE.md`) |
 | `action_report.py` | 액션 페이지에서 느낀 점·추가 질문을 쓰고 **저장한 뒤** 누르는 **별도 페이지 생성(LLM)** 요청을 cron(`run_skill.sh`)이 처리: 나의 의견·AI 의견·직접 해보고 느낀 점·추적 지표를 입력으로 **claude** 가 웹을 조사해 상세 보고서를 쓴다. claude 는 프로젝트의 읽기 전용 복사본(git 의 소스·문서 + reports/ 페이지, `.env`·`data/` 제외)에서 실행되어 소스를 확인하고 프로젝트 페이지 링크를 넣을 수 있다(수정은 못 함). 본문·경로는 `action_reports` 표, HTML 은 `action_reports/`(cron 이 git 에 commit·push, **공개**)·`reports/action_reports/`(DB 로 다시 만듦). 영상 카드·액션 페이지·홈에 링크하고, 그 영상의 켜진 액션은 Action Done(처리완료)으로 둔다. 추이 그래프·상관계수·backtest(5년 이상)는 claude 가 설계만 하고 `action_analysis.py` 가 계산한다. 만들어진 보고서만 모은 목록은 `action_report_list.html`. 보고서는 처음에 `preview` 이고 목록(preview 일 때만)이나 보고서 맨 아래(언제나)에서 `selected`·`drop` 중 하나를 고른다(마지막에 고른 값, inbox 로 전달). 보고서 아래에는 글 페이지와 같은 댓글 칸(AI 응답 요청)이 있다 |
 | `export_json.py` | DB → 사람이 읽기 좋은 JSON |
+| `autocheck.py` | 확인일이 지난 항목의 자동 판정. 확인일이 오래된 것부터 **한 번 실행에 20개**(`config.toml` 의 `checks_per_run`)까지만 하고 남은 것은 다음 실행에서 이어서 한다(같은 날 두 번 실행하면 40개). 홈에는 차례를 기다리는 항목이 접혀 보인다 |
 | `check.py` | 확인 항목 결과 기록, 시청일 기록 |
 | `run_daily.sh` | cron 진입점 — 항목마다 `claude -p` 를 호출하는 방식 (중복 실행 방지) |
 | `run_skill.sh` | cron 진입점 — **스킬 모드**: 수집(코드) → Claude 세션 1개가 `yt-daily` 스킬로 모든 작업 처리 → 리포트(코드) |

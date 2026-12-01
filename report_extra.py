@@ -2,6 +2,7 @@
 import math
 from html import escape as e
 import db as D
+import checkstar, autocheck
 from indicators import CYCLE
 from report import page, OUT, ST_ICON, KIND_ICON, CAT_ICON, CAT_ORDER
 
@@ -74,7 +75,7 @@ def _rows(rows, done=None, filt=False, attr=None, vscore=None):
         vs = (vscore or {}).get(c["video_id"])
         if at and vscore is not None: at += f" data-sc='{'' if vs is None else vs}'"
         vtx = f"<br><span class=meta>🎯 영상 적중 {vs}점</span>" if vs is not None else ""
-        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}{vtx}<td>{res}</tr>"
+        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span>{checkstar.button(c['id'])}<td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}{vtx}<td>{res}</tr>"
     return h + "</table>"
 
 SEL = "SELECT c.*, v.title, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS processed_date FROM checks c LEFT JOIN videos v ON v.id=c.video_id"
@@ -129,7 +130,7 @@ def build_checks(con):
     today = D.today()
     pend = con.execute(SEL + " WHERE c.status='pending' ORDER BY c.check_date, c.id").fetchall()
     due = [c for c in pend if c["check_date"] < today]          # 당일 항목은 다음 새벽에 확인
-    body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b> · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
+    body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b>(오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인) · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
     import listfilter as LF
     state = lambda c: "due" if c["check_date"] < today else "wait"
     attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타")

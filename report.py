@@ -1,7 +1,7 @@
 """처리 날짜별 HTML 리포트 생성 (reports/YYYY-MM-DD.html, reports/index.html)."""
 import json, pathlib, html
 import db as D
-import evalscore
+import evalscore, checkstar
 from html import escape as e
 
 OUT = pathlib.Path("reports")
@@ -36,6 +36,8 @@ FLOAT = """<style>.fl{position:fixed;right:12px;bottom:18px;z-index:50;display:f
 def page(title, body, icon="▶️"):
     global _NOSC
     _NOSC = None
+    checkstar.reset()
+    if "class='ck-star" in body: body += checkstar.ASSETS
     return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
 
 def llm_note(llm):
@@ -94,7 +96,7 @@ def checks_table(rows, with_video=False):
         res = f"<span class=st-{c['status']}>{ST_ICON.get(c['status'], '')} {e(c['status'])}</span>"
         if c["checked_at"]: res += f" ({e(c['checked_at'])})<br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> {e(c['reason'] or '')}"
         vid = f"<br>{nosc(c['video_id'])}<span class=meta>{e((c['title'] or '')[:40])}</span>" if with_video else ""
-        h += f"<tr><td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"
+        h += f"<tr><td>{e(c['check_date'])}{checkstar.button(c['id'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"
     return h + "</table>"
 
 def other_runs(con, v):
@@ -188,9 +190,9 @@ def build_day(con, day):
     if day[:10] == D.today(): body += backlog_block(con)
     toc = "".join(f"<a class=chip href='#c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} {sum(len(x) for _, x in subs)}</a>" for i, (c, subs) in enumerate(g))
     body += f"<p>{toc}</p>"
-    body += f"<section class='card due'><h3>✅ {e(day[:10])}에 확인한 항목 ({len(done)})</h3>"
-    body += checks_table(done, True) if done else "<p class=meta>이날 확인한 항목이 없습니다.</p>"
-    body += "</section>"
+    if done:                              # 확인한 항목은 접어 둔다. 접힌 상태에서도 별표 수가 보인다(checkstar 의 .ck-count)
+        body += f"<section class='card due'><details class=ck-done><summary><h3>✅ {e(day[:10])}에 확인한 항목 ({len(done)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>{checks_table(done, True)}</details></section>"
+    else: body += f"<section class='card due'><h3>✅ {e(day[:10])}에 확인한 항목 (0)</h3><p class=meta>이날 확인한 항목이 없습니다.</p></section>"
     for i, (c, subs) in enumerate(g):
         body += f"<h2 class=cat-h id='c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} <span class=meta>({sum(len(x) for _, x in subs)})</span></h2>"
         for t, items in subs:
@@ -298,7 +300,10 @@ def build_all(con):
     body += ARP.home_block(con, last)
     import rich as RICHP
     body += RICHP.home_block(con)
-    if late: body += f"<section class='card due'><h3>🟠 확인일이 지났지만 아직 확인 못 한 항목 ({len(late)})</h3><p class=meta>사용량 한도 등으로 못 한 것은 다음 실행에서 이어서 확인합니다.</p>" + checks_table(late, True) + "</section>"
+    if late:                      # 한 번 실행의 판정 수를 넘겨 밀린 것은 읽을 거리가 아니므로 접어 둔다
+        import autocheck
+        body += (f"<section class='card due'><details class=ck-done><summary><h3>🟠 확인 차례를 기다리는 항목 ({len(late)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>"
+                 f"<p class=meta>확인일이 지난 항목은 오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인합니다(평소에는 하루 한 번). 남은 것(사용량 한도 등으로 못 한 것 포함)은 다음 실행에서 이어서 합니다.</p>{checks_table(late, True)}</details></section>")
     body += f"<table id=runs><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>확인한 수<th>저장한 사람<th>카테고리</tr>{rows}</table>"
     (OUT / "index.html").write_text(page("WL 리포트", body), encoding="utf-8")
     import report_extra; report_extra.build(con)

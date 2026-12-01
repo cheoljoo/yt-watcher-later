@@ -50,7 +50,7 @@ def store(con, v, col, res, model, engine="claude"):
                 (col["transcript"], st, ra, att, vid))
     for t in ("people", "links", "tags"):
         con.execute(f"DELETE FROM {t} WHERE video_id=?", (vid,))
-    con.execute("DELETE FROM checks WHERE video_id=? AND status='pending'", (vid,))   # 기록된 확인결과는 보존
+    con.execute("DELETE FROM checks WHERE video_id=? AND status='pending' AND id NOT IN (SELECT check_id FROM check_stars WHERE on_flag=1)", (vid,))   # 기록된 확인결과와 별표한 항목은 보존
     con.executemany("INSERT INTO people VALUES(?,?,?)", [(vid, p["name"], p["role"]) for p in res["people"]])
     con.executemany("INSERT INTO links VALUES(?,?,?,?)", [(vid, l["url"], l["kind"], l["context"]) for l in res["links"]])
     con.execute("INSERT INTO tags VALUES(?,1,?)", (vid, res["category"]))

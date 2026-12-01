@@ -1,6 +1,6 @@
 """확인 시점이 된 항목을 실제 시세(Yahoo/FRED)로 자동 검증한다.
 근거 시계열이 있는 항목만 판정하고(등록/영상 시점 값 / 확인일 값 / 최신 값을 Claude에 제공), 근거가 없으면 pending 으로 두고 사유만 남긴다."""
-import datetime
+import datetime, pathlib, tomllib
 from concurrent.futures import ThreadPoolExecutor
 from llm import claude_json
 from analyze import UsageLimit
@@ -31,7 +31,11 @@ FILL_PROMPT = ("각 항목은 영상이 한 '예상'입니다. 예상이 맞았�
 FILL_PER_RUN = 100       # 예전에 등록돼 if_right/if_wrong 이 없는 대기 항목을 한 번 실행에 채우는 최대 개수
 
 CHUNK = 6            # 항목마다 웹 검색을 하므로 한 번에 보내는 수를 줄인다
-CHECK_PER_RUN = 60   # 한 번 실행에서 판정하는 최대 항목 수(오래된 확인일부터)
+PER_RUN = 20         # 한 번 실행에서 판정하는 최대 항목 수의 기본값(config.toml checks_per_run)
+
+def per_run():
+    try: return int(tomllib.loads((pathlib.Path(__file__).resolve().parent / "config.toml").read_text(encoding="utf-8")).get("checks_per_run", PER_RUN))
+    except Exception: return PER_RUN
 
 def _at(rows, day):
     """day 이하 마지막 관측치 (날짜, 값). 없으면 None."""
@@ -43,10 +47,15 @@ def _at(rows, day):
 
 def _fmt(p): return "자료 없음" if not p else f"{p[1]:,.2f} ({p[0]})"
 
-def due_checks(con, limit=60):
+def due_checks(con, limit=-1):
     """확인일이 어제까지(오늘 이전)인 미확인 항목. 새벽에 돌리므로 오늘 날짜 항목은 다음 날 확인한다."""
     return con.execute("""SELECT c.*, v.processed_date, v.upload_date FROM checks c LEFT JOIN videos v ON v.id=c.video_id
-                          WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date LIMIT ?""", (D.today(), limit)).fetchall()
+                          WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date, c.id LIMIT ?""", (D.today(), limit)).fetchall()
+
+def due_this_run(con, tried=()):
+    """이번 실행에서 판정할 항목: 확인일이 오래된 것부터, 이 실행에서 이미 시도한 것(tried)과 합쳐 per_run() 개까지. 다시 실행하면 새로 per_run() 개."""
+    left = per_run() - len(tried)
+    return [c for c in due_checks(con) if str(c["id"]) not in tried][:left] if left > 0 else []
 
 def prepare(con, due):
     """(코드) 확인 대상이 지표 목록에 없으면 비활성 지표로 등록(출처 매핑 대상이 되게)."""
@@ -103,8 +112,8 @@ def apply(con, results):
     con.commit()
     return n
 
-def run(con, cfg, limit=CHECK_PER_RUN):
-    due = due_checks(con, limit)
+def run(con, cfg):
+    due = due_this_run(con)
     if not due: return
     print(f"[자동 확인] 확인 시점 도래 {len(due)}건", flush=True)
     prepare(con, due)
