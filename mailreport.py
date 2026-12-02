@@ -163,7 +163,10 @@ def build(diff, names, label, status, meta, problems, commits, report_url, env_i
     color = {"정상": "#067647", "확인 필요": "#b54708", "실패": "#b42318"}[status]
     table = "".join(f'<tr><td style="padding:2px 12px 2px 0">{html.escape(t)}</td><td style="padding:2px 10px;text-align:right">+{len(a)}</td>'
                     f'<td style="padding:2px 10px;text-align:right">~{len(c)}</td><td style="padding:2px 10px;text-align:right">-{r}</td></tr>' for t, (a, c, r) in diff.items())
-    body = ai_usage(usage) + "".join([
+    where = {"kr": "🇰🇷 한국", "world": "🌍 해외"}
+    news = [f"<b>{where.get(r.get('region'), esc(r.get('region')))}</b> {link(r.get('url'), esc(r.get('title')))}" + small(f"{esc(r.get('date'))} · {esc(r.get('category'))} · {esc(r.get('source'))}")
+            + f"<div>{esc(r.get('detail'), 500)}</div>" for r in sorted(touched("day_events"), key=lambda r: (r.get("date") or "", r.get("region") or ""))]
+    body = section("전날의 가장 큰 경제 사건", news) + ai_usage(usage) + "".join([
         section("확인이 필요한 로그", [esc(p, 400) for p in problems]),
         section("새 영상", videos), section("다시 분석한 영상", analyses), section("서비스 서버에서 받은 입력", inputs),
         section("의견", opinions), section("페이지 댓글", comments), section("액션 보고서", reports_), section("버튼(직접 해보기·의견 action·인상 깊은 영상)", marks), section("인상 깊었던 영상 추가", marked),

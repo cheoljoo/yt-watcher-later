@@ -209,6 +209,7 @@ def db_report(start):
            f"- 입력 반영 {one('SELECT count(*) FROM inbox_applied WHERE applied_at>=?', start)}건 (거부 {one('SELECT count(*) FROM inbox_applied WHERE applied_at>=? AND NOT ok', start)})",
            f"- AI 의견 {one('SELECT count(*) FROM opinions WHERE ai_at>=?', start)}건 · 대기 {one('SELECT count(*) FROM opinions WHERE coalesce(my_opinion,?)<>? AND coalesce(ai_reply,?)=?', '', '', '', '')}",
            f"- 댓글 AI 응답 {one('SELECT count(*) FROM page_comments WHERE ai_at>=?', start)}건 · 대기 {one('SELECT count(*) FROM page_comments WHERE ai_requested=1 AND coalesce(ai_reply,?)=?', '', '')}",
+           f"- 전날의 큰 경제 사건 {q('SELECT date, region, title FROM day_events WHERE searched_at>=? ORDER BY 1, 2', start) if q('SELECT 1 FROM sqlite_master WHERE name=?', 'day_events') else []}",
            f"- 부자들 {q('SELECT tier, count(*) FROM rich_ideas WHERE created_at>=? GROUP BY tier', start)} · 확인 판정 {one('SELECT count(*) FROM checks WHERE checked_at>=?', start)}건",
            f"- 액션 보고서: 완료 {q('SELECT video_id, status FROM action_reports WHERE done_at>=?', start)} · 대기 {q('SELECT video_id, attempts, error FROM action_reports WHERE on_flag=1 AND done_at IS NULL')}"]
     for vid, reply in q("SELECT video_id, ai_reply FROM opinions WHERE ai_at>=?", start):

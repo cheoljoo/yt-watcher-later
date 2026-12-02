@@ -15,15 +15,15 @@ import argparse, datetime, hashlib, json, pathlib, shutil, sys
 from jsonschema import Draft202012Validator
 import db as D
 import main as M
-import opinions as OP, indicators as I, autocheck as A, events as EVT, rich as RICH, comments as CM, report, export_json, linkfix
+import opinions as OP, indicators as I, autocheck as A, events as EVT, daynews as DN, rich as RICH, comments as CM, report, export_json, linkfix
 from analyze import SCHEMA as VIDEO_SCHEMA, build_request, CATEGORIES
 import track as TRACK
 from fetcher import collect_many, write_log
 
 W = pathlib.Path("data/_work")
 COL, TASKS, INP, SCH, STATE = W / "col", W / "tasks", W / "in", W / "schema", W / "state.json"
-STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "check", "checkfill", "opinion", "comment", "events", "rich"]
-SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "comment": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
+STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "daynews", "check", "checkfill", "opinion", "comment", "events", "rich"]
+SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "daynews": DN.SCHEMA, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "comment": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
 MAX_TRANSCRIPT = 60000      # 자막이 이보다 길면 앞·뒤만 남김(컨텍스트 보호). 중앙값은 약 9천자.
 cfg = M.cfg
 import os
@@ -116,6 +116,11 @@ def gen_phase(con, st):
     key = [l for _, l in I.value_lines(con, today, important=True)][:40] or [l for _, l in I.value_lines(con, today)][:40]
     if key: write_task("phase", ["phase"], I.phase_prompt(today), "\n".join(key))
 
+def gen_daynews(con, st):
+    """전날의 가장 큰 경제 사건(한국·해외 1개씩). 실행을 걸러 빈 날도 함께 맡긴다."""
+    days = [d for d in DN.pending_dates(con) if d not in tried(st, "daynews")]
+    if days: write_task("daynews", days, DN.PROMPT, DN.task_body(days))
+
 def gen_check(con, st):
     due = A.due_this_run(con, tried(st, "check"))
     if not due: return
@@ -154,7 +159,7 @@ def gen_rich(con, st):
     if "rich" in tried(st, "rich") or not RICH.need_today(con): return
     write_task("rich", ["rich"], RICH.prompt(con), RICH.task_body(con))
 
-GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "comment": gen_comment, "events": gen_events, "rich": gen_rich}
+GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "daynews": gen_daynews, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "comment": gen_comment, "events": gen_events, "rich": gen_rich}
 
 
 # ── 명령 ────────────────────────────────────────────────────────
@@ -268,6 +273,7 @@ def cmd_submit(a):
     elif kind == "checkfill": msg = f"예상 맞을 때/틀릴 때 {A.apply_fill(con, data['items'])}건"
     elif kind == "check": msg = f"자동 판정 {A.apply(con, data['items'])}건"
     elif kind == "rich": msg = f"부자들 투자 방법 {RICH.apply(con, data)}건"
+    elif kind == "daynews": msg = f"전날의 큰 경제 사건 {DN.apply(con, data)}건"
     elif kind == "events": msg = f"큰 일 {EVT.apply(con, data)}건 ({len(data['weeks'])}주)"
     mark_tried(st, kind, t["keys"]); st["round_submitted"] += 1; st["total_submitted"] = st.get("total_submitted", 0) + 1
     save_state(st); tf.unlink(); (INP / f"{a.tid}.txt").unlink(missing_ok=True)

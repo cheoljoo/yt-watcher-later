@@ -185,7 +185,8 @@ def build_day(con, day):
     done = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? AND c.status!='pending' ORDER BY c.check_date, c.id", (day[:10],)).fetchall()
     g = grouped(vs)
     body = f"<h1>🗓️ {e(day)} 처리 리포트</h1><p class=meta>영상 {len(vs)}개 · 카테고리별 → 비슷한 주제(2단계 태그)별 → 업로드일 오래된 순 · <a href='index.html'>🏠 홈</a></p>"
-    import report_extra
+    import report_extra, daynews
+    body += daynews.block(con, day)
     body += report_extra.macro_block(con, day[:10])
     if day[:10] == D.today(): body += backlog_block(con)
     toc = "".join(f"<a class=chip href='#c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} {sum(len(x) for _, x in subs)}</a>" for i, (c, subs) in enumerate(g))
@@ -213,6 +214,7 @@ FLOW_CSS = """<style>
 .smap a.n b{display:block;color:var(--ac)}.smap a.n small{color:var(--mu)}
 </style>"""
 
+HOME_RUNS = 5               # 홈의 처리 목록에 보여 주는 최근 리포트 수(전체는 daynews.html)
 SITEMAP_RECENT = 3          # 사이트 맵에서 New Business·지표 연결은 최근 것만 보여 주고 전체 개수를 적는다
 
 def _recent_subs():
@@ -257,7 +259,8 @@ def how_block():
                                ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세")]),
             ("📈 나의 성향", [("stats.html", "📈 시청 성향", "많이 보는 채널·인물(주제별 TOP30)"),
                             ("stats_channels.html", "📺 모든 채널", "시청한 모든 채널")]),
-            ("🗂️ 리포트", [("#runs", "🗓️ 실행별 리포트", "카테고리 → 주제 → 영상 카드 (아래 처리 목록에서 선택)"),
+            ("🗂️ 리포트", [("#runs", "🗓️ 실행별 리포트", "카테고리 → 주제 → 영상 카드 (아래 최근 목록, 전체는 날짜별 큰 경제 사건 페이지)"),
+                         ("daynews.html", "📰 날짜별 큰 경제 사건", "하루에 한국·해외 1개씩, 지역·분류·기간 선택"),
                          ("browse.html", "🗂️ 날짜·주제별 보기", "업로드일 최신순, 주제·기간·페이지 크기 선택"),
                          ("tags.html", "🏷️ 태그별 보기", "카테고리 → 주제 → 태그 계층, 태그 여러 개로 좁히기"),
                          ("watchlater.json", "🧾 전체 데이터", "JSON")])]
@@ -265,28 +268,37 @@ def how_block():
         u, t, d = x[:3]; sub = len(x) > 3
         return f"<a class='n{' sub' if sub else ''}' href='{u}'><b>{t}</b><small>{d}</small></a>"
     smap = "".join(f"<div class=sg><div class=sh>{g}</div><div class=smap>{''.join(tile(x) for x in items)}</div></div>" for g, items in tree)
-    return (FLOW_CSS + "<details open class=card><summary><b>🔧 이 페이지는 어떻게 만들어지나</b></summary>"
+    return (FLOW_CSS + "<details class=card><summary><b>🔧 이 페이지는 어떻게 만들어지나</b></summary>"
             "<p class=meta>매일 01:00 cron → run_skill.sh --agy (flock 으로 중복 실행 방지). 수집·DB·리포트는 코드가 하고, LLM 은 JSON 만 만든다. 모든 페이지는 실행 끝에 코드가 다시 만든다.</p>"
             f"<div class=flow>{flow}</div>"
-            "<p class=meta><b>🗺️ 사이트 맵</b></p>" f"<div class=smap>{smap}</div></details>")
+            "</details>"
+            f"<details class=card><summary><b>🗺️ 사이트 맵</b></summary><div class=smap>{smap}</div></details>")
 
 def build_all(con):
     OUT.mkdir(exist_ok=True)
     import action_report; action_report.build(con)
     days = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(run_id,processed_date) k FROM videos WHERE status='done' AND processed_date IS NOT NULL ORDER BY 1 DESC")]
+    import daynews
+    news = daynews.load(con)
+    run_days = {d[:10] for d in days}
+    days += [x for x in (daynews._day(n, 1) for n in news) if x not in run_days]
+    days.sort(reverse=True)
     for d in days: build_day(con, d)
-    rows = ""
+    rows, shown = [], set()
     for d in days:
         n, cats = con.execute("SELECT count(*), group_concat(DISTINCT category) FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)).fetchone()
         who = ", ".join(r[0] or "-" for r in con.execute("SELECT DISTINCT owner FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)))
         nck = con.execute("SELECT count(*) FROM checks WHERE checked_at=? AND status!='pending'", (d[:10],)).fetchone()[0]    # 날짜 페이지의 '확인한 항목' 수와 같다
-        rows += f"<tr><td><a href='{d}.html'>{d}</a><td>{n}<td>{nck}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(','))}</tr>"
+        rows.append(f"<tr><td><a href='{d}.html'>{d}</a><td>{n}<td>{nck}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(',') if x)}</tr>")
+        if d[:10] not in shown: rows[-1] += daynews.home_row(news, d, 5); shown.add(d[:10])      # 같은 날 실행이 여럿이면 사건은 한 번만
+    runs_table = lambda xs, ident: f"<table id={ident}><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>확인한 수<th>저장한 사람<th>카테고리</tr>{''.join(xs)}</table>"
+    daynews.build(con, days, runs_table(rows, "all-runs"), len(rows))
     pend = con.execute("SELECT count(*) FROM checks WHERE status='pending'").fetchone()[0]
     last = D.today()          # 오늘 새벽 실행에서 처리된 것만 홈에 보여준다(지난 날의 것은 확인한 것·나와 AI 의견 페이지에서 찾아 본다)
     yday = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? ORDER BY c.check_date, c.id", (last,)).fetchall()
     late = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date", (D.today(),)).fetchall()
     import role
-    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
+    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
     import search
     body = body.replace("</h1>", "</h1>" + search.widget(), 1)      # 제목 바로 아래 검색창
     body += how_block()
@@ -304,7 +316,8 @@ def build_all(con):
         import autocheck
         body += (f"<section class='card due'><details class=ck-done><summary><h3>🟠 확인 차례를 기다리는 항목 ({len(late)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>"
                  f"<p class=meta>확인일이 지난 항목은 오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인합니다(평소에는 하루 한 번). 남은 것(사용량 한도 등으로 못 한 것 포함)은 다음 실행에서 이어서 합니다.</p>{checks_table(late, True)}</details></section>")
-    body += f"<table id=runs><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>확인한 수<th>저장한 사람<th>카테고리</tr>{rows}</table>"
+    body += runs_table(rows[:HOME_RUNS], "runs")
+    if len(rows) > HOME_RUNS: body += f"<p><a href='{daynews.PAGE}#all'>🗓️ 최근 {HOME_RUNS}개만 보입니다 · 전체 처리 리포트 {len(rows)}개와 날짜별 큰 경제 사건 보기 ›</a></p>"
     (OUT / "index.html").write_text(page("WL 리포트", body), encoding="utf-8")
     import report_extra; report_extra.build(con)
     import stats; stats.build(con)
