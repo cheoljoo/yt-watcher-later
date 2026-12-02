@@ -8,9 +8,10 @@
   개발 서버(dev)    : 사내 SMTP 릴레이(인증 없음)   SMTP_HOST, SMTP_PORT(기본 25), MAIL_FROM, MAIL_TO
   서비스 서버(service): Gmail(SSL 465)             GMAIL_SENDER, GMAIL_APP_PASSWORD, GMAIL_TO(없으면 GMAIL_SENDER). MAIL_TO 는 쓰지 않음
   공통(선택)        : REPORT_URL(메일의 '리포트 열기' 링크)
+개발 서버 메일에는 'AI 사용량'(claude·agy 토큰, 이번 실행이 쓴 5시간·7일 사용률; cronreport.py 의 기록)이 들어간다.
 메일에는 '실행 환경'(sysinfo.py: 컴퓨터 이름, IP, 작업 폴더, git, 실행 계정)을 함께 적는다.
 MAIL_TO 는 쉼표로 여러 명. 설정이 없으면 보내지 않고 넘어간다. 메일 실패는 실행 결과에 영향을 주지 않는다."""
-import argparse, collections, datetime, gzip, html, pathlib, re, smtplib, sqlite3, subprocess, sys
+import argparse, collections, datetime, gzip, html, os, pathlib, re, smtplib, sqlite3, subprocess, sys
 from email.message import EmailMessage
 import db as D, role
 
@@ -120,7 +121,19 @@ def environment(items):
             f'<div style="font-weight:700;margin-bottom:6px">실행 환경</div><table style="font-size:13px;border-collapse:collapse">{rows}</table></div>')
 
 
-def build(diff, names, label, status, meta, problems, commits, report_url, env_items=None):
+def ai_usage(data):
+    """cronreport.usage_rows() 결과 → 'AI 사용량' 칸(개발 서버)."""
+    if not data: return ""
+    run, rows = data
+    cell = 'style="padding:4px 0 4px 12px;border-top:1px solid #e4e7ec;text-align:right;vertical-align:top"'
+    head = "".join(f'<td {cell}><b>{t}</b></td>' for t in ("claude", "agy"))
+    body = "".join(f'<tr><td style="padding:4px 0;border-top:1px solid #e4e7ec;vertical-align:top">{html.escape(r[0])}</td>' + "".join(f"<td {cell}>{html.escape(v)}</td>" for v in r[1:]) + "</tr>" for r in rows)
+    return (f'<div class="card" style="background:#ffffff;border:1px solid #e4e7ec;border-radius:10px;padding:14px 16px;margin:0 0 12px">'
+            f'<div style="font-weight:700;margin-bottom:6px">AI 사용량 (claude · agy)</div><table style="width:100%;font-size:13px;border-collapse:collapse"><tr><td></td>{head}</tr>{body}</table>'
+            f'{small(f"실행 {html.escape(run)} · 사용률(%)에는 같은 계정의 다른 사용도 섞입니다. claude 와 agy 는 한도가 서로 달라 더하지 않습니다.")}</div>')
+
+
+def build(diff, names, label, status, meta, problems, commits, report_url, env_items=None, usage=None):
     added = lambda t: diff.get(t, ([], [], 0))[0]
     touched = lambda t: diff.get(t, ([], [], 0))[0] + diff.get(t, ([], [], 0))[1]
     name = lambda vid: link(names.get(vid, (vid, ""))[1], esc(names.get(vid, (vid, ""))[0], 120))
@@ -150,7 +163,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url, env_i
     color = {"정상": "#067647", "확인 필요": "#b54708", "실패": "#b42318"}[status]
     table = "".join(f'<tr><td style="padding:2px 12px 2px 0">{html.escape(t)}</td><td style="padding:2px 10px;text-align:right">+{len(a)}</td>'
                     f'<td style="padding:2px 10px;text-align:right">~{len(c)}</td><td style="padding:2px 10px;text-align:right">-{r}</td></tr>' for t, (a, c, r) in diff.items())
-    body = "".join([
+    body = ai_usage(usage) + "".join([
         section("확인이 필요한 로그", [esc(p, 400) for p in problems]),
         section("새 영상", videos), section("다시 분석한 영상", analyses), section("서비스 서버에서 받은 입력", inputs),
         section("의견", opinions), section("페이지 댓글", comments), section("액션 보고서", reports_), section("버튼(직접 해보기·의견 action·인상 깊은 영상)", marks), section("인상 깊었던 영상 추가", marked),
@@ -266,7 +279,13 @@ def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, st
         import dbbackup, sysinfo
         env_items = sysinfo.collect(conf.get("REPORT_URL", ""), " — ".join(role.raw_role()), dbbackup.DEFAULT)
     except Exception as e: print(f"실행 환경 정보 생략: {e!r}")
-    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""), env_items)
+    usage = None
+    if not service:
+        try:
+            import cronreport
+            usage = cronreport.usage_rows(os.environ.get("YT_RUN"))
+        except Exception as e: print(f"AI 사용량 생략: {e!r}")
+    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""), env_items, usage)
     page = redact(page, hide)
     summary = " · ".join(f"{k} {n}" for k, n in counts if n) or "새 내용 없음"
     subject = f"[yt-watcher-later][{role.label()}] {status} · {summary} ({now:%Y-%m-%d})"

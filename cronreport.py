@@ -174,6 +174,32 @@ def usage_report(run, start, end):
     return "\n".join(out)
 
 
+def usage_rows(run=None):
+    """결과 메일의 'AI 사용량' 표: (실행 이름, [(항목, claude 값, agy 값)]). 기록(logs/usage.jsonl)만 읽고 사용률을 새로 묻지 않는다. 기록이 없으면 None."""
+    got = records()
+    run = run or next((r["run"] for r in reversed(got) if r["run"] != "manual"), None)
+    if not any(r["run"] == run for r in got): return None
+    tok = run_tokens(run, None, None)
+    snaps = {r["phase"]: r for r in got if r["run"] == run and r["kind"] == "snapshot"}
+    a, b = snaps.get("start"), snaps.get("end")
+    tools = ("claude", "agy")
+    row = lambda label, f: (label, *[f(t) for t in tools])
+    def used(k): return lambda t: used_by_run(a and a.get(t, {}).get(k), b and b.get(t, {}).get(k), b and b["at"])
+    def level(k):
+        def f(t):
+            c = b and b.get(t, {}).get(k)
+            if not c: return "기록 없음"
+            r = c.get("reset")
+            return f"{c['used']:g}%" + (f" (초기화 {r[5:16].replace('T', ' ')})" if r else "")
+        return f
+    return run, [row("토큰(입력+출력)", lambda t: f"{tok[t]['input'] + tok[t]['output']:,}"),
+                 row("입력 / 출력", lambda t: f"{tok[t]['input']:,} / {tok[t]['output']:,}"),
+                 row("캐시 읽기", lambda t: f"{tok[t]['cache_read']:,}"),
+                 row("세션·호출", lambda t: f"{tok[t]['calls']}"),
+                 row("이번 실행이 쓴 5시간", used("5h")), row("이번 실행이 쓴 7일", used("7d")),
+                 row("끝난 때 5시간 사용", level("5h")), row("끝난 때 7일 사용", level("7d"))]
+
+
 def db_report(start):
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     q = lambda s, *a: con.execute(s, a).fetchall()
