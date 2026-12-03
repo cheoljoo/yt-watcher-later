@@ -4,6 +4,7 @@ import datetime, statistics
 from html import escape as e
 import db as D
 import linkage_data as L
+import chartlegend as CL
 
 YEARS = 3
 COL = ["#2b5fd9", "#d9822b", "#1a8a4a", "#c0392b", "#7b5ea7"]
@@ -82,7 +83,7 @@ def chart(con, spec):
             b = pts[0][1]; pts = [(d, v / b * 100) for d, v in pts]
         ss.append((t[2] if len(t) > 2 else ind["name"], COL[k % len(COL)], pts))
     if not ss: return ""
-    W, H, X0, X1, Y0, Y1 = 820, 280, 52, 800, 30, 238
+    W, H, X0, X1, Y0, Y1 = 820, 256, 52, 800, 12, 220
     d0 = min(p[0][0] for _, _, p in ss); d1 = max(p[-1][0] for _, _, p in ss)
     D0, D1 = datetime.date.fromisoformat(d0), datetime.date.fromisoformat(d1); span = max((D1 - D0).days, 1)
     vals = [v for _, _, p in ss for _, v in p] + ([0] if spec.get("zero") else [])
@@ -99,17 +100,17 @@ def chart(con, spec):
     while datetime.date(y, 1, 1) <= D1:
         x = px(f"{y}-01-01"); o.append(f"<line x1={x:.1f} x2={x:.1f} y1={Y0} y2={Y1} class=gr stroke-dasharray='3,3' /><text x={x:.1f} y={Y1 + 16} text-anchor=middle class=m>{y}</text>"); y += 1
     if spec.get("zero"): o.append(f"<line x1={X0} x2={X1} y1={py(0):.1f} y2={py(0):.1f} stroke='var(--fg)' stroke-width=1.2 opacity=.6 />")
-    lx = X0
-    for name, c, pts in ss:
+    for k, (name, c, pts) in enumerate(ss):
         step = max(1, len(pts) // 220); idx = sorted(set(range(0, len(pts), step)) | {len(pts) - 1})
-        o.append(f"<polyline fill=none stroke='{c}' stroke-width=2 points='" + " ".join(f"{px(pts[i][0]):.1f},{py(pts[i][1]):.1f}" for i in idx) + "' />")
+        g = [f"<polyline class=ln fill=none stroke='{c}' stroke-width=2 points='" + " ".join(f"{px(pts[i][0]):.1f},{py(pts[i][1]):.1f}" for i in idx) + "' />"]
         if len(pts) <= 40:
-            for d, v in pts: o.append(f"<circle cx={px(d):.1f} cy={py(v):.1f} r=3.5 fill='{c}'><title>{e(name)} {d}: {fv(v, 'x')}</title></circle>")
+            for d, v in pts: g.append(f"<circle cx={px(d):.1f} cy={py(v):.1f} r=3.5 fill='{c}'><title>{e(name)} {d}: {fv(v, 'x')}</title></circle>")
         else:
-            for i in idx[::max(1, len(idx) // 50)]: o.append(f"<circle cx={px(pts[i][0]):.1f} cy={py(pts[i][1]):.1f} r=5 fill=transparent><title>{e(name)} {pts[i][0]}: {fv(pts[i][1], 'x')}</title></circle>")
-        d, v = pts[-1]; o.append(f"<circle cx={px(d):.1f} cy={py(v):.1f} r=3.5 fill='{c}' /><text x={min(px(d) + 5, W - 4):.1f} y={py(v) + 4:.1f} text-anchor={'start' if px(d) + 60 < W else 'end'} class=m style='fill:{c};font-weight:700'>{fv(v, 'x')}</text>")
-        o.append(f"<rect x={lx} y=6 width=12 height=12 fill='{c}' /><text x={lx + 17} y=16 class=m>{e(name)}</text>"); lx += 34 + 13 * len(name)
-    return "".join(o) + "</svg>"
+            for i in idx[::max(1, len(idx) // 50)]: g.append(f"<circle cx={px(pts[i][0]):.1f} cy={py(pts[i][1]):.1f} r=5 fill=transparent><title>{e(name)} {pts[i][0]}: {fv(pts[i][1], 'x')}</title></circle>")
+        d, v = pts[-1]; g.append(f"<circle cx={px(d):.1f} cy={py(v):.1f} r=3.5 fill='{c}' /><text x={min(px(d) + 5, W - 4):.1f} y={py(v) + 4:.1f} text-anchor={'start' if px(d) + 60 < W else 'end'} class=m style='fill:{c};font-weight:700'>{fv(v, 'x')}</text>")
+        o.append(CL.group(k, "".join(g)))
+    leg = CL.legend([(k, c, name) for k, (name, c, _) in enumerate(ss)])
+    return CL.wrap(leg + "<div style='overflow-x:auto'>" + "".join(o) + "</svg></div>")
 
 
 def table(con, members):
@@ -209,11 +210,14 @@ CSS = """<style>.lk{width:100%;min-width:680px;height:auto;display:block;backgro
 
 def build_case(con, case):
     """사례 하나의 페이지(linkage_<id>.html)를 만들고 [(층, 아이콘, 판정 줄들)]을 돌려준다."""
+    if case.get("module"):                       # 본문을 따로 만드는 사례(장기 시계열·조사 글)
+        import importlib
+        return importlib.import_module(case["module"]).build_case(con, case)
     import report as R
     secs, summ = "", []
     for lk in case["layers"]:
         tb, data = table(con, lk["members"])
-        charts = "".join(f"<h4 style='margin:14px 0 2px'>{e(c['title'])}</h4><div style='overflow-x:auto'>{chart(con, c)}</div>" for c in lk["charts"])
+        charts = "".join(f"<h4 style='margin:14px 0 2px'>{e(c['title'])}</h4>{chart(con, c)}" for c in lk["charts"])
         ic, lines = JUDGE[lk["judge"]](data) if lk.get("judge") in JUDGE else ("", [])
         summ.append((lk, ic, lines))
         steps = "".join(f"<li>{e(s_)}" for s_ in lk["steps"])
@@ -226,7 +230,7 @@ def build_case(con, case):
             f"<section class=card><h3>이 사례가 묻는 것</h3><p>{e(case['question'])}</p><h3>한 줄 요약</h3><p>{e(case['summary'])}</p>{flow}"
             f"<p><b>지금 층별 상태</b> <span class=meta>🟢 보통 · 🟡 주의 · 🔴 경계 (규칙 기반)</span></p><ul class=jd>{now}</ul></section>"
             + secs + "<section class=card><h3>읽을 때 조심할 점</h3><ul>" + "".join(f"<li>{e(c)}" for c in case["cautions"]) + "</ul></section>")
-    R.write_article(f"linkage_{case['id']}", case["title"], CSS + body, "🔗", con, llm=case["llm"], code=["linkage_data.py", "linkage.py"])
+    R.write_article(f"linkage_{case['id']}", case["title"], CSS + body, "🔗", con, llm=case["llm"], code=["linkage_data.py", "linkage.py", "chartlegend.py"])
     return summ
 
 

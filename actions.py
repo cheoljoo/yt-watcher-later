@@ -72,6 +72,8 @@ def rows(con):
     """표시가 켜진 액션 전부(두 종류), 표시한 최신순. 의견 액션은 의견이 남아 있는 것만."""
     out = [dict(r, kind="video") for r in con.execute("""SELECT a.*, v.title, v.channel, v.category, v.subtag, v.one_liner, COALESCE(v.run_id, v.processed_date) AS page
               FROM actions a JOIN videos v ON v.id=a.video_id WHERE a.on_flag=1""")]
+    out += [dict(r, kind="video") for r in con.execute("""SELECT a.*, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, t.summary AS one_liner, 'todo' AS page
+              FROM actions a JOIN todos t ON t.id=a.video_id WHERE a.on_flag=1""")]
     ops = {r["video_id"]: r for r in con.execute(O.OP_ROWS + "WHERE my_opinion IS NOT NULL AND my_opinion<>''")}
     for a in con.execute("SELECT * FROM opinion_actions WHERE on_flag=1"):
         o = ops.get(a["video_id"])
@@ -89,15 +91,14 @@ def _item(r, rep=None):
     badge = "<span class=rpb>📑 REPORT</span>" + AR.badge(rep) if st == 'done' else ''
     vid, op, done = r["video_id"], r["kind"] == "opinion", bool(r["done"])
     cat, sub = r["category"] or "기타", r["subtag"] or "기타"
-    if vid.startswith("rich:"): link = f"<a href='rich.html#r-{e(vid[5:])}'>부자들 항목으로 가기 ›</a>"
-    else: link = f"<a href='{e(r['page'])}.html#v-{e(vid)}'>영상 카드로 가기 ›</a>"
+    url, text = O.target(vid, r["page"]); link = f"<a href='{e(url)}'>{text} 가기 ›</a>"
     if op:
         content = (f"<div class=op-my><b>💬 나의 의견</b><br>{e(r['my_opinion'])}</div>"
                    + (f"<div class=op-ai><b>🤖 AI 의견</b> <span class=meta>({e(r['ai_llm'] or '-')})</span><br>{e(r['ai_reply'])}</div>" if r["ai_reply"]
                       else "<div class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</div>"))
     else: content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
     return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-rp={'yes' if st == 'done' else 'wait' if st == 'wait' else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
-            f"<span class=ty>{'💬 나의 의견' if op else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
+            f"<span class=ty>{'💬 나의 의견' if op else '📝 TODO' if vid.startswith('todo:') else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
             f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
             + (f" · 처리완료 {e((r['done_at'] or '')[:10])}" if done else "") + f" · {link}</div>{content}"
             f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요. 액션 보고서를 만들려면 더 알고 싶은 질문·요청도 여기에 적고 저장한 뒤 생성 버튼을 누르세요'>{e(r['comment'] or '')}</textarea>"

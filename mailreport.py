@@ -86,6 +86,7 @@ def diff_db(old, new):
 def titles(new):
     con = sqlite3.connect(f"file:{new}?mode=ro", uri=True)
     out = {r[0]: (r[1] or r[0], r[2] or "") for r in con.execute("SELECT id, title, url FROM videos")}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='todos'").fetchone(): out.update({r[0]: ("TODO: " + (r[1] or r[0]), "") for r in con.execute("SELECT id, title FROM todos")})
     con.close()
     return out
 

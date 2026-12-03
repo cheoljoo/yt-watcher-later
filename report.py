@@ -1,7 +1,7 @@
 """처리 날짜별 HTML 리포트 생성 (reports/YYYY-MM-DD.html, reports/index.html)."""
 import json, pathlib, html
 import db as D
-import evalscore, checkstar
+import evalscore, checkstar, chartlegend
 from html import escape as e
 
 OUT = pathlib.Path("reports")
@@ -38,6 +38,7 @@ def page(title, body, icon="▶️"):
     _NOSC = None
     checkstar.reset()
     if "class='ck-star" in body: body += checkstar.ASSETS
+    if "data-lgw" in body: body += chartlegend.ASSETS
     return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
 
 def llm_note(llm):
@@ -256,7 +257,8 @@ def how_block():
                                ("checks_done.html", "✅ 확인한 것", "판정 결과(주제·신호·기간 선택)"),
                                ("opinions.html", "💬 나와 AI 의견", "내가 남긴 의견과 AI 의견"),
                                ("actions.html", "🎯 액션", "직접 해봐야 할 것(동영상·나의 의견)과 처리완료"),
-                               ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세")]),
+                               ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세"),
+                               ("todo.html", "📝 TODO", "나중에 만들 것(의견·액션 가능)")]),
             ("📈 나의 성향", [("stats.html", "📈 시청 성향", "많이 보는 채널·인물(주제별 TOP30)"),
                             ("stats_channels.html", "📺 모든 채널", "시청한 모든 채널")]),
             ("🗂️ 리포트", [("#runs", "🗓️ 실행별 리포트", "카테고리 → 주제 → 영상 카드 (아래 최근 목록, 전체는 날짜별 큰 경제 사건 페이지)"),
@@ -276,6 +278,7 @@ def how_block():
 
 def build_all(con):
     OUT.mkdir(exist_ok=True)
+    import todo; todo.sync(con)
     import action_report; action_report.build(con)
     days = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(run_id,processed_date) k FROM videos WHERE status='done' AND processed_date IS NOT NULL ORDER BY 1 DESC")]
     import daynews
@@ -298,7 +301,7 @@ def build_all(con):
     yday = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? ORDER BY c.check_date, c.id", (last,)).fetchall()
     late = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date", (D.today(),)).fetchall()
     import role
-    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
+    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='todo.html'>📝 TODO</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
     import search
     body = body.replace("</h1>", "</h1>" + search.widget(), 1)      # 제목 바로 아래 검색창
     body += how_block()
@@ -335,4 +338,5 @@ def build_all(con):
     import linkage; linkage.build(con)
     import rich; rich.build(con)
     import actions; actions.build(con)
+    todo.build(con)
     print(f"리포트 생성: {OUT.resolve()}/index.html ({len(days)}일)", flush=True)

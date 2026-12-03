@@ -8,6 +8,7 @@
   uv run seodaeri.py build     # reports/seodaeri.html 만들기 (report.build_all 도 호출)
 """
 import datetime, json, sys, urllib.parse
+import chartlegend as CL
 from html import escape as e
 import db as D
 
@@ -19,7 +20,7 @@ CREATE TABLE IF NOT EXISTS research_prices(symbol TEXT, date TEXT, close REAL, P
 
 
 LLM = "Claude Sonnet 5.5"          # 이 글의 설명을 쓴 AI 모델 (글을 다른 모델로 고치면 함께 갱신)
-CODE = ["seodaeri.py", "seodaeri_data.py", "marketdata.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
+CODE = ["chartlegend.py", "seodaeri.py", "seodaeri_data.py", "marketdata.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
 
 def con_():
     con = D.connect(); con.executescript(DDL); return con
@@ -64,7 +65,7 @@ def series(con, sym, since=None):
 
 
 # ---------- 차트(인라인 SVG) ----------
-def _svg(pts, hlines, marks, w=880, h=270, unit="", fmt="{:,.0f}"):
+def _svg(pts, hlines, marks, w=880, h=270, unit="", fmt="{:,.0f}", name="가격"):
     """pts [(date, v)], hlines [(v, label, color, dash)], marks [(date, label)]"""
     if not pts: return "<p class=meta>가격 자료 없음</p>"
     L, R, T, B = 52, 14, 14, 26
@@ -83,17 +84,19 @@ def _svg(pts, hlines, marks, w=880, h=270, unit="", fmt="{:,.0f}"):
         if m0 >= ds[0] and m0.month in (1, 4, 7, 10):
             s += f"<line x1={X(m0):.1f} x2={X(m0):.1f} y1={T} y2={h-B} stroke='var(--bd)' stroke-dasharray='2 4'/><text x={X(m0)-18:.1f} y={h-8} font-size=11 fill='var(--mu)'>{m0.year}-{m0.month:02d}</text>"
         m0 = datetime.date(m0.year + (m0.month == 12), m0.month % 12 + 1, 1)
-    s += "<polyline fill=none stroke='var(--ac)' stroke-width=1.8 points='" + " ".join(f"{X(d):.1f},{Y(v):.1f}" for d, (_, v) in zip(ds, pts)) + "'/>"
-    for v, lab, col, dash in hlines:
-        s += f"<line x1={L} x2={w-R} y1={Y(v):.1f} y2={Y(v):.1f} stroke='{col}' stroke-width=1.4 stroke-dasharray='{dash}'/><text x={w-R-4} y={Y(v)-4:.1f} text-anchor=end font-size=11 fill='{col}'>{e(lab)}</text>"
+    s += CL.group("p", "<polyline class=ln fill=none stroke='var(--ac)' stroke-width=1.8 points='" + " ".join(f"{X(d):.1f},{Y(v):.1f}" for d, (_, v) in zip(ds, pts)) + "'/>")
+    keys = [("p", "var(--ac)", name)]
+    for k, (v, lab, col, dash) in enumerate(hlines):
+        s += CL.group(f"h{k}", f"<path class=ln d='M{L} {Y(v):.1f}H{w-R}' fill=none stroke='{col}' stroke-width=1.4 stroke-dasharray='{dash}'/><text x={w-R-4} y={Y(v)-4:.1f} text-anchor=end font-size=11 fill='{col}'>{e(lab)}</text>")
+        keys.append((f"h{k}", col, lab))
     pd = dict(pts)
     for d, lab in marks:
         dd = datetime.date.fromisoformat(d)
         v = pd.get(d) or next((x for dt, x in reversed(pts) if dt <= d), None)
         if v is None: continue
         x, y = X(dd), Y(v)
-        s += f"<g><title>{e(lab)}</title><path d='M{x:.1f} {y-3:.1f} l-6 -11 h12 z' fill='#1a8a4a' stroke='#fff' stroke-width=.8/></g>"
-    return s + "</svg>"
+        s += f"<g><title>{e(lab)}</title><path d='M{x:.1f} {y-3:.1f} l-6 -11 h12 z' fill='#1a8a4a' stroke='#fff' stroke-width=.8 /></g>"
+    return CL.wrap((CL.legend(keys) if hlines else "") + s + "</svg>")
 
 
 def _pct(a, b): return (a / b - 1) * 100
@@ -147,9 +150,9 @@ def build(con=None, refresh_prices=True):
         if not full: continue
         hi = max(full, key=lambda x: x[1])[1]; tgt = hi * (1 - RULE_DD[name])
         charts += (f"<h3>{name} — 월적립(▲)과 추가 매수 기준가</h3>"
-                   + _svg(s, [(hi, f"고점 {hi:,.0f}", "#888", "4 4"), (tgt, f"추매 기준가 {tgt:,.0f} (-{RULE_DD[name]*100:.0f}%)", "#c0392b", "6 3")], buys, fmt="{:,.0f}"))
+                   + _svg(s, [(hi, f"고점 {hi:,.0f}", "#888", "4 4"), (tgt, f"추매 기준가 {tgt:,.0f} (-{RULE_DD[name]*100:.0f}%)", "#c0392b", "6 3")], buys, fmt="{:,.0f}", name=f"{name} 가격"))
     if fx:
-        charts += "<h3>원/달러 — 서대리의 추가 환전 기준(10년 평균)</h3>" + _svg(fx, [(fx10, f"10년 평균 {fx10:,.0f}원", "#c0392b", "6 3")] if fx10 else [], buys, fmt="{:,.0f}")
+        charts += "<h3>원/달러 — 서대리의 추가 환전 기준(10년 평균)</h3>" + _svg(fx, [(fx10, f"10년 평균 {fx10:,.0f}원", "#c0392b", "6 3")] if fx10 else [], buys, fmt="{:,.0f}", name="원/달러 환율")
     charts += "<p class=meta>▲ = 영상으로 확인된 매수·매매일(마우스를 올리면 내용). 확인되지 않은 달(1·3·4·6월)은 표시하지 않았다. 추매(규칙 기반 추가 매수)는 2026년에 한 번도 없었다.</p>"
 
     kind_color = {"적립": "#1a8a4a", "추매": "#2b5fd9", "매도": "#c0392b", "매도→매수": "#d9822b", "기타": "#6b6b66"}

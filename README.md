@@ -10,7 +10,7 @@ YouTube 재생목록(예: `my-watch-later`)에 저장해 둔 영상을 매일 �
 
 - 값은 지금처럼 `data/watchlater.db` 에 저장한다. 서비스 서버(psncs)는 백업한 DB 만으로 페이지를 만들므로 hub 가 필요 없다.
 - hub 가 없거나(서비스 서버, 이 저장소를 받은 다른 사람) 받기에 실패하면 지금까지처럼 직접 받는다. `YT_NO_HUB=1` 이면 hub 를 쓰지 않는다.
-- 하루 지표를 기록한 뒤 `watchlater.db` 의 지표값을 hub 에도 올린다 (`hubdata.publish`).
+- 하루 지표를 기록한 직후와 실행 끝(`work.py finish`)에 `watchlater.db` 의 지표 전부(값이 없는 지표의 정의 포함)·지표값·선행지표·연체율 장기 자료·연구용 시세를 hub 의 `yt-watcher-later` 자료로도 올린다(바뀐 것만, `hubdata.publish`). 화면과 계산은 `watchlater.db` 만 읽는다. 개발 서버는 양쪽에 저장하고, 서비스 서버(역할 service)는 hub 가 있어도 쓰지 않는다.
 - 금투협·부동산원·KRX·SEC 합산·브라질 등 이 프로젝트만 쓰는 출처는 직접 받는다.
 - hub 를 거친 야후 값의 날짜는 거래소 시간대 기준이다. 직접 받는 경로는 서머타임 구간의 환율·선물 날짜가 하루 어긋난다.
 
@@ -176,6 +176,9 @@ PSNCS_PORT=22443
 | `report.py` | 일별 HTML 리포트 (카테고리 → 주제 → 업로드일 순) |
 | `stats.py` | 시청 성향 분석 페이지(`stats.html`): 많이 보는 채널·자주 나오는 인물 (DB만 사용, 리포트 생성 끝에 실행) |
 | `highlight.py` | 인상 깊은 영상 모음(`highlights.html`): 영상 카드의 ☆ 버튼으로 별표(`stars` 표)를 단 영상이 보인다. `/yt-highlight URL` 스킬이 상세 분석을 만들어 `submit` 하면 자동으로 별표가 달린다 (별표만 단 영상은 일일 리포트 요약 카드로 보임) |
+| `todo.py` / `todo_data.py` | **TODO 페이지**(`todo.html`): 나중에 만들 것. 항목 내용은 `todo_data.ITEMS`(적은 날·고친 날·적은 기록·작성 AI). 항목마다 🎯 직접 해보기(액션 페이지의 메모·Action Done·보고서 요청)·나의 의견(AI 의견)·의견 action 을 쓸 수 있고 `todo:<key>` 로 저장된다 |
+| `delinq.py` / `delinq_fetch.py` / `delinq_data.py` | 지표 연결 사례 **연체율 상승 시 대책**(`linkage_delinquency.html`, 연체이자 규정·대출금리, 주가와의 선후 비교, 앞서는 신호 시험, 위험 산업 포함. 장별 그래프는 `delinq_sections.py`·`delinq_charts.py`, 뉴욕 연준 xlsx 는 직접 받는다). 장기 시계열(미국 FRED, 한국 ECOS, 주가)은 `delinq_series` 표에 두고 매일 한 번 새로 받는다. hub 를 먼저 쓰고 hub 보다 오래된 구간만 직접 받으며, 전체를 hub 의 `yt-watcher-later` 자료(`delinq:<이름>`)로도 저장한다 |
+| `chartlegend.py` | 선 그래프 공통 범례: 범례나 선을 누르면 그 선이 굵어지고 앞으로 나오며 나머지는 흐려진다(여러 개 선택 가능). 지표 연결·연체율 사례·선행지수·서대리TV·New Business·액션 보고서의 선 그래프에 적용 |
 | `daynews.py` | 전날(한국 시간)의 **가장 큰 경제 사건** 한국 1개·해외 1개(`day_events` 표). 새벽 실행의 `daynews` 단계가 웹 검색으로 찾고, 날짜별 리포트 맨 위·홈의 처리 목록(그날 행 아래)·결과 메일에 보이고, `daynews.html` 에 모아서 지역·분류·기간·작성 AI 로 골라 본다. 홈의 처리 목록에는 최근 5개 리포트만 있고, 전체 목록은 이 페이지 아래에 있다. 실행을 걸러 빈 날은 최근 7일 안에서 다음에 채운다 |
 | `checkstar.py` | 확인 항목의 중요 별표(`check_stars` 표). 홈·날짜별 리포트·앞으로 확인할 것·확인한 것 페이지(영상 카드를 같이 쓰는 날짜·주제별 보기 포함)의 항목마다 ☆ 중요 버튼이 있고, 누른 항목은 ★ 표시와 노란 배경으로 보인다. 앞으로 확인할 것·확인한 것 페이지에는 '⭐ 별표' 선택 칸(모두·별표·별표 없는 것)이 있다. 날짜별 리포트의 '확인한 항목'은 접혀 있고 제목에 별표 수가 나온다. 별표한 확인 대기 항목은 영상을 다시 분석해도 지우지 않는다 |
 | `opinions.py` / `opinion_server.py` | 영상 카드의 '나의 의견' 칸 → 저장 서버(127.0.0.1:8650, nginx `/yt_watch_later/api/`, 토큰 `~/.config/yt-watcher-later/token`, systemd 사용자 서비스 `yt-opinion`) → `opinions`·`actions`·`opinion_actions`·`stars` 표(💬 의견·🎯 직접 해보기·💬 의견 action·⭐ 인상 깊은 영상 버튼). `actions.html`(`actions.py`)은 동영상/나의 의견 액션을 주제·종류·처리완료(Action Done)·페이지당 개수로 골라 본다. cron 이 AI 의견을 채우고 `opinions.html`(나와 AI 의견)을 만든다 |

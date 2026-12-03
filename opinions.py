@@ -2,6 +2,7 @@
 - 나의 의견은 리포트의 저장 버튼 -> opinion_server.py -> opinions 표.   AI 의견은 cron(work.py 'opinion' 단계)이 채운다.
 - AI 의견이 달린 항목은 더 이상 편집하지 않는다."""
 import contextlib, contextvars, json, re
+import todo
 from html import escape as e
 import db as D
 
@@ -23,7 +24,8 @@ def get(con, vid):
     return con.execute("SELECT * FROM opinions WHERE video_id=?", (vid,)).fetchone()
 
 def exists(con, vid):
-    """의견을 달 수 있는 대상: 영상 id, 또는 부자들 항목('rich:번호')."""
+    """의견을 달 수 있는 대상: 영상 id, 부자들 항목('rich:번호'), 또는 TODO 항목('todo:key')."""
+    if vid.startswith("todo:"): return bool(todo.get(vid))
     if vid.startswith("rich:"): return bool(vid[5:].isdigit() and con.execute("SELECT 1 FROM rich_ideas WHERE id=?", (int(vid[5:]),)).fetchone())
     return bool(con.execute("SELECT 1 FROM videos WHERE id=?", (vid,)).fetchone())
 
@@ -54,7 +56,8 @@ def _flag(con, table, vid, on):
     return True, "직접 해볼 것으로 표시했습니다" if on else "표시를 해제했습니다 (남긴 메모는 그대로 보관됩니다)"
 
 def set_action(con, vid, on):
-    if not con.execute("SELECT 1 FROM videos WHERE id=?", (vid,)).fetchone(): return False, "알 수 없는 영상입니다"
+    if not (todo.get(vid) or con.execute("SELECT 1 FROM videos WHERE id=?", (vid,)).fetchone()): return False, "알 수 없는 영상입니다"
+    if todo.get(vid): todo.sync(con)          # 액션 목록이 제목을 읽는 사본
     return _flag(con, "actions", vid, on)
 
 def set_opinion_action(con, vid, on):
@@ -104,13 +107,17 @@ def stars_json(con):
     return {r["video_id"]: bool(r["on_flag"]) for r in con.execute("SELECT * FROM stars")}
 
 def pending(con):
-    """내 의견은 있고 AI 의견이 없는 영상과 부자들 항목."""
+    """내 의견은 있고 AI 의견이 없는 영상, 부자들 항목, TODO 항목."""
     rows = [dict(r) for r in con.execute("""SELECT o.video_id, o.my_opinion, v.title, v.one_liner, v.summary, v.lessons, v.channel FROM opinions o JOIN videos v ON v.id=o.video_id
                           WHERE o.my_opinion IS NOT NULL AND o.my_opinion<>'' AND (o.ai_reply IS NULL OR o.ai_reply='') ORDER BY o.my_at""")]
     for r in con.execute("""SELECT o.video_id, o.my_opinion, r.title, r.topic, r.summary, r.source, r.who FROM opinions o JOIN rich_ideas r ON 'rich:'||r.id=o.video_id
                           WHERE o.my_opinion IS NOT NULL AND o.my_opinion<>'' AND (o.ai_reply IS NULL OR o.ai_reply='') ORDER BY o.my_at"""):
         rows.append({"video_id": r["video_id"], "my_opinion": r["my_opinion"], "title": r["title"], "one_liner": f"부자들 투자 방법({r['topic']}, {r['who'] or ''})",
                      "summary": json.dumps([r["summary"]], ensure_ascii=False), "lessons": None, "channel": r["source"]})
+    for r in con.execute("SELECT video_id, my_opinion FROM opinions WHERE video_id LIKE 'todo:%' AND my_opinion<>'' AND (ai_reply IS NULL OR ai_reply='') ORDER BY my_at"):
+        x = todo.get(r["video_id"])
+        if x: rows.append({"video_id": r["video_id"], "my_opinion": r["my_opinion"], "title": x["title"], "one_liner": f"이 프로젝트의 TODO 항목(나중에 만들 것, {x['created']}): {x['summary']}",
+                           "summary": json.dumps([todo.plain(x)], ensure_ascii=False), "lessons": None, "channel": "TODO"})
     return rows
 
 def tracked_line(con, rows):
@@ -193,7 +200,7 @@ fetch(API+'actions').then(function(r){return r.json()}).then(function(all){docum
 
 OP_CSS = "<style>.op{margin-top:14px;padding-top:10px;border-top:1px dashed var(--bd)}.op textarea{width:100%;min-height:70px;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit}.oa-row{margin-top:8px}.op .oa-btn{background:transparent;color:inherit;border-color:var(--bd)}.op .oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.oa-btn{font:inherit;margin-top:6px;padding:5px 14px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.op button{margin-top:6px;padding:6px 14px;border-radius:8px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}.op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px}.op-ai{margin-top:8px;border-left:4px solid var(--ac);padding:6px 10px}.act-row{margin-top:12px;padding-top:8px;border-top:1px dashed var(--bd)}.act-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.act-btn.on{background:#e8590c;border-color:#e8590c;color:#fff;font-weight:600}.star-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer;margin-left:6px}.star-btn.on{background:#f5b301;border-color:#f5b301;color:#222;font-weight:600}</style>"
 
-def box(con, vid, extras=True):
+def box(con, vid, extras=True, what="이 영상"):
     """영상 카드 맨 아래: ① 🎯 직접 해보기·⭐ 버튼(extras) ② 나의 의견(AI 의견 전까지는 항상 편집 가능) + 있으면 AI 의견 ③ 💬 의견 action 버튼."""
     row = ""
     if extras:
@@ -210,7 +217,7 @@ def box(con, vid, extras=True):
     if o and o["ai_reply"]:
         h += f"<div class=op-my>{e(my)}</div><div class=op-ai><b>🤖 AI 의견</b> <span class=meta>({e(o['ai_llm'] or '-')} · {e((o['ai_at'] or '')[:10])})</span><div style='white-space:pre-wrap'>{e(o['ai_reply'])}</div></div>"
     else:
-        h += f"<textarea placeholder='이 영상에 대한 내 생각을 적고 저장을 누르세요 (AI 의견은 다음 새벽에 달립니다)'>{e(my)}</textarea><button type=button class=op-save>저장</button> <span class='op-msg meta'></span>"
+        h += f"<textarea placeholder='{what}에 대한 내 생각을 적고 저장을 누르세요 (AI 의견은 다음 새벽에 달립니다)'>{e(my)}</textarea><button type=button class=op-save>저장</button> <span class='op-msg meta'></span>"
         if my: h += "<div class=meta>AI 의견 대기 중 — 다음 새벽 실행에서 달립니다. 그 전까지는 수정할 수 있습니다.</div>"
     h += "</div>" + oa_button(vid, bool(_marked(con, "opinion_actions", vid))) + "</div>"
     import action_report as AR
@@ -260,7 +267,15 @@ def _head(text, n=110):
     return t[:n] + ("…" if len(t) > n else "")
 
 OP_ROWS = ("""SELECT * FROM (SELECT o.*, v.title, v.channel, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS page FROM opinions o JOIN videos v ON v.id=o.video_id
-              UNION ALL SELECT o.*, r.title, r.source AS channel, '부자들' AS category, r.topic AS subtag, 'rich' AS page FROM opinions o JOIN rich_ideas r ON 'rich:'||r.id=o.video_id) """)
+              UNION ALL SELECT o.*, r.title, r.source AS channel, '부자들' AS category, r.topic AS subtag, 'rich' AS page FROM opinions o JOIN rich_ideas r ON 'rich:'||r.id=o.video_id
+              UNION ALL SELECT o.*, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, 'todo' AS page FROM opinions o JOIN todos t ON t.id=o.video_id) """)
+
+
+def target(vid, page):
+    """의견·액션이 달린 곳 → (주소, 링크 글자)."""
+    if vid.startswith("rich:"): return f"rich.html#r-{vid[5:]}", "부자들 항목으로"
+    if vid.startswith("todo:"): return f"todo.html#t-{vid[5:]}", "TODO 항목으로"
+    return f"{page}.html#v-{vid}", "영상 카드로"
 
 def _nosc(vid):
     from report import nosc
@@ -273,7 +288,7 @@ def _item(r, filt=True, tag="", oa_on=False):
     return (f"<details class=oi{attrs}>"
             f"<summary><b class=t><span class=no></span>{_nosc(r['video_id'])}{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{e((r['my_at'] or '')[:10])}</span>"
             f"<div class=cl>💬 {e(_head(r['my_opinion']))}</div>" + (f"<div class='cl ai'>🤖 {e(_head(r['ai_reply']))}</div>" if has else "") + "</summary>"
-            f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · 내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{('rich.html#r-' + e(r['video_id'][5:])) if r['video_id'].startswith('rich:') else (e(r['page']) + '.html#v-' + e(r['video_id']))}'>{'부자들 항목으로' if r['video_id'].startswith('rich:') else '영상 카드로'} 가기 ›</a></div>"
+            f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · 내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{e(target(r['video_id'], r['page'])[0])}'>{target(r['video_id'], r['page'])[1]} 가기 ›</a></div>"
             f"<p><b>💬 나의 의견</b></p><div class=op-my style='white-space:pre-wrap'>{e(r['my_opinion'])}</div>"
             + (f"<p><b>🤖 AI 의견</b> <span class=meta>({e(r['ai_llm'] or '-')} · {e((r['ai_at'] or '')[:10])})</span></p><div class=op-ai style='white-space:pre-wrap'>{e(r['ai_reply'])}</div>"
                if has else "<p class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</p>") + oa_button(r["video_id"], oa_on) + "</details>")

@@ -7,6 +7,7 @@
   uv run leading.py           # reports/leading.html 만들기 (report.build_all 도 호출)
 """
 import datetime, json, math, statistics, sys
+import chartlegend as CL
 from html import escape as e
 import db as D
 import leading_fetch as F
@@ -17,7 +18,7 @@ LAGS = list(range(-12, 13))   # 선행 시차(개월). +k = 앞 지표를 k개�
 
 
 LLM = "Claude Sonnet 5.5"          # 이 글의 설명을 쓴 AI 모델 (글을 다른 모델로 고치면 함께 갱신)
-CODE = ["leading.py", "leading_data.py", "leading_fetch.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
+CODE = ["chartlegend.py", "leading.py", "leading_data.py", "leading_fetch.py"]   # 이 페이지의 본문·계산에 쓴 파일 (페이지에 표시)
 
 def months_between(a, b): return (int(b[:4]) - int(a[:4])) * 12 + int(b[5:7]) - int(a[5:7])
 def add_m(m, k):
@@ -147,15 +148,16 @@ def lead_lag_svg():
     W, H, sh = 560, 150, 38
     def pts(off, col):
         p = " ".join(f"{20 + x:.0f},{75 - 48 * math.sin((x - off) / 520 * 2 * math.pi * 1.5):.1f}" for x in range(0, 521, 8))
-        return f"<polyline points='{p}' fill=none stroke='var(--{col})' stroke-width=2.5 />"
+        return CL.group(col, f"<polyline class=ln points='{p}' fill=none stroke='var(--{col})' stroke-width=2.5 />")
     pk = 520 / 1.5 / 4     # 첫 정점 x
-    return (f"<svg viewBox='0 0 {W} {H}' class=ll role=img aria-label='선행 지표가 정점과 저점을 먼저 찍고 동행 지표가 뒤따르는 그림'>"
+    return ("<div data-lgw>" + CL.legend([("c1", "var(--c1)", "선행 지표"), ("c2", "var(--c2)", "동행·후행 지표")]) +
+            f"<svg viewBox='0 0 {W} {H}' class=ll role=img aria-label='선행 지표가 정점과 저점을 먼저 찍고 동행 지표가 뒤따르는 그림'>"
             f"<line x1=20 x2=540 y1=75 y2=75 stroke='var(--bd)' />"
             f"{pts(0, 'c1')}{pts(sh, 'c2')}"
             f"<line x1={20 + pk:.0f} x2={20 + pk + sh:.0f} y1=22 y2=22 stroke='var(--fg)' marker-end='url(#ar)' /><text x={20 + pk + sh / 2:.0f} y=16 text-anchor=middle class=t>시차</text>"
             f"<text x=24 y=142 class=t fill='var(--c1)' style='fill:var(--c1)'>— 선행 지표 (먼저 꺾이고 먼저 오른다)</text>"
             f"<text x=300 y=142 class=t style='fill:var(--c2)'>— 동행·후행 지표 (뒤따른다)</text>"
-            f"<defs><marker id=ar markerWidth=8 markerHeight=8 refX=7 refY=4 orient=auto><path d='M0,0 L8,4 L0,8 z' fill='var(--fg)'/></marker></defs></svg>")
+            f"<defs><marker id=ar markerWidth=8 markerHeight=8 refX=7 refY=4 orient=auto><path d='M0,0 L8,4 L0,8 z' fill='var(--fg)'/></marker></defs></svg></div>")
 
 
 def chain_svg(badges=None):
@@ -241,9 +243,10 @@ document.querySelectorAll('.pc').forEach(root=>{
     const y0=Math.ceil((M0+i0)/12/5)*5; for(let yr=y0;yr<=(M0+i1)/12;yr+=((i1-i0)>200?5:(i1-i0)>90?2:1)){const i=yr*12-M0;if(i>=i0&&i<=i1)svg.append(el('text',{x:x(i),y:H-8,'text-anchor':'middle',class:'ax'},yr))}
     if(k>0&&i1>lastF){svg.append(el('rect',{x:x(lastF+1),y:PT,width:x(i1)-x(lastF+1),height:H-PT-PB,class:'fc'}));svg.append(el('text',{x:x(i1)-4,y:PT+12,'text-anchor':'end',class:'ax'},'← 선행 시차만큼 앞서 보이는 구간'))}
     const cut=Math.min(i1,lastF+(k>0?0:0));
-    svg.append(el('path',{d:path(lv,i0,i1,x,y1,i0,Math.min(i1,lastF)),class:'l1'}));
-    if(i1>lastF)svg.append(el('path',{d:path(lv,i0,i1,x,y1,Math.max(i0,lastF),i1),class:'l1 dash'}));
-    svg.append(el('path',{d:path(fv,i0,i1,x,y2,i0,i1),class:'l2'}));
+    const ga=el('g',{'data-s':'a'}),gb=el('g',{'data-s':'b'});svg.append(ga,gb);
+    ga.append(el('path',{d:path(lv,i0,i1,x,y1,i0,Math.min(i1,lastF)),class:'l1 ln'}));
+    if(i1>lastF)ga.append(el('path',{d:path(lv,i0,i1,x,y1,Math.max(i0,lastF),i1),class:'l1 dash ln'}));
+    gb.append(el('path',{d:path(fv,i0,i1,x,y2,i0,i1),class:'l2 ln'}));
     const cur=el('line',{y1:PT,y2:H-PB,class:'cur',visibility:'hidden'});svg.append(cur);
     const hit=el('rect',{x:PL,y:PT,width:W-PL-PR,height:H-PT-PB,fill:'transparent'});svg.append(hit);
     hit.onmousemove=ev=>{const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)/r.width*W,i=Math.round(i0+(px-PL)/(W-PL-PR)*(i1-i0));if(i<i0||i>i1)return;
@@ -251,7 +254,7 @@ document.querySelectorAll('.pc').forEach(root=>{
       tip.innerHTML='<b>'+lab(i)+'</b> · '+(lv(i)!=null?'<span class=k1>'+L.name+' '+fmt(lv(i))+(k?' <small>('+lab(i-k)+' 값)</small>':''):'')+' · '+(fv(i)!=null?'<span class=k2>'+Fo.name+' '+fmt(fv(i))+'</span>':'');};
     hit.onmouseleave=()=>{cur.setAttribute('visibility','hidden');tip.textContent=' '};
     root.querySelector('.lg1').textContent=L.name+(k?' ('+(k>0?k+'개월 뒤로 밀어서 표시':(-k)+'개월 앞으로 당겨서 표시')+')':'')+(o.invert?'  [높을수록 위험]':'');
-    root.querySelector('.lg2').textContent=Fo.name;
+    root.querySelector('.lg2').textContent=Fo.name;if(window.lgApply)lgApply(root);
     kv.textContent=(k>0?'+':'')+k+'개월';
     // r(k) 막대
     bars.replaceChildren(); const BW=820,BH=120,bx=PL, bw=(BW-PL-PR)/25, zero=BH/2;
@@ -609,12 +612,12 @@ def build(con=None):
         sel = ("<select>" + "".join(f"<option value={i}>{esc(o['label'])}</option>" for i, o in enumerate(opts)) + "</select>") if len(opts) > 1 else f"<b>{esc(opts[0]['label'])}</b>"
         extra = tp_html if p["id"] == "korea_us" else ""
         if p["id"] == "curve": extra = inv_html
-        cards += (f"<section class='card pc' id='p-{p['id']}' data-pair='{p['id']}'><h3>{esc(p['title'])}</h3>"
+        cards += (f"<section class='card pc' data-lgw id='p-{p['id']}' data-pair='{p['id']}'><h3>{esc(p['title'])}</h3>"
                   f"<div class=claim>🎬 <b>영상의 주장</b> — {esc(p['claim_text'])}<br><span class=meta>근거: {' · '.join(yt(i) for i in p['src'])}</span></div>"
                   f"<p style='font-size:14px;margin:6px 0'><b>왜 선행하나?</b> {esc(p['why'])}</p>"
                   f"<p class=meta style='margin:4px 0'><b>읽는 법:</b> {esc(p['read'])}</p>"
                   f"<div class=ctl>{sel}<span class=meta>기간</span><button data-win=0 class=on>전체</button><button data-win=15>15년</button><button data-win=8>8년</button><button data-win=3>3년</button></div>"
-                  f"<div class=lgd><span class=s1>━</span> <span class=lg1></span> &nbsp; <span class=s2>━</span> <span class=lg2></span> &nbsp; <span class=meta>회색 띠 = 미국 경기침체(NBER)</span></div>"
+                  f"<div class=lgb>{CL.button('a', 'var(--c1)', '<span class=lg1></span>')}{CL.button('b', 'var(--c2)', '<span class=lg2></span>')} <span class=meta>회색 띠 = 미국 경기침체(NBER)</span></div>"
                   f"<svg class=cv viewBox='0 0 820 300' role=img aria-label='{esc(p['title'])} 그래프'></svg>"
                   f"<div class=tip> </div>"
                   f"<div class=ctl><span class=meta>선행 시차</span><span class=kv></span><input type=range min=-12 max=12 step=1 value=0><button data-jump=claim>영상 주장</button><button data-jump=best>데이터 최적</button></div>"

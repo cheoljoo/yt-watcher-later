@@ -93,6 +93,12 @@ def _list(s):
 
 def subject(con, vid):
     """보고서의 출발점이 된 영상(또는 부자들 항목)."""
+    if vid.startswith("todo:"):
+        import todo
+        x = todo.get(vid)
+        if not x: return None
+        return {"title": x["title"], "channel": "TODO", "url": "", "date": x["created"], "page": f"todo.html#t-{x['key']}",
+                "text": f"이 프로젝트(yt-watcher-later)의 TODO 항목(나중에 만들 것)\n{x['summary']}\n{todo.plain(x)}"}
     if vid.startswith("rich:"):
         r = con.execute("SELECT * FROM rich_ideas WHERE id=?", (int(vid[5:]),)).fetchone()
         if not r: return None

@@ -100,6 +100,9 @@ def gen_values(con, st):
         import leading_fetch; leading_fetch.run_if_stale()      # 선행지수 페이지용 장기 시계열(하루 한 번)
     except Exception as ex: print(f"   선행지수 시계열 갱신 실패: {ex}", file=sys.stderr)
     try:
+        import delinq_fetch; delinq_fetch.run_if_stale()      # 연체율 사례의 장기 시계열(하루 한 번)
+    except Exception as ex: print(f"   연체율 시계열 갱신 실패: {ex}", file=sys.stderr)
+    try:
         import hubdata
         n = hubdata.publish()                                    # 오늘 기록한 값을 공용 DB 에도 (hub 가 없으면 건너뜀)
         if n: print(f"   공용 DB(hub)에 {n}행 반영", file=sys.stderr)
@@ -298,6 +301,11 @@ def cmd_status(a):
 
 def cmd_finish(a):
     con = D.connect()
+    try:                                     # 실행 중에 새로 등록한 지표·값까지 공용 DB 에 (바뀐 것만, hub 가 없으면 건너뜀)
+        import hubdata
+        n = hubdata.publish()
+        if n: print(f"공용 DB(hub)에 {n}건 반영", flush=True)
+    except Exception as ex: print(f"공용 DB 반영 실패(계속): {ex}", flush=True)
     done, left = linkfix.sweep(con)           # 저장 때 못 바꾼 중계 주소 다시 시도
     if done or left: print(f"출처 주소: 원문으로 바꾼 칸 {done} · 중계 주소가 남은 칸 {left}", flush=True)
     report.build_all(con); print("JSON:", export_json.export(con), export_json.export(con, "data/watchlater_full.json", True), flush=True)

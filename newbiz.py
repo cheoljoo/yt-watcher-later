@@ -4,6 +4,7 @@
   uv run newbiz.py     # newbiz 페이지만 다시 만들기 (report.build_all 도 호출)
 """
 import importlib
+import chartlegend as CL
 from html import escape as e
 
 ARTICLES = ["newbiz_solar", "newbiz_land", "newbiz_gov"]
@@ -80,13 +81,13 @@ def line_chart(title, labels, series, unit, zero=True, every=1, note="", fmt="{:
             g += f"<text x={x(i):.1f} y={h - 8} text-anchor=middle>{e(label)}</text>"
     for n, (name, vs) in enumerate(series):
         col = f"var(--s{n + 1})"
-        g += f"<polyline fill=none stroke='{col}' stroke-width=2 stroke-linejoin=round points='{' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in enumerate(vs))}'/>"
+        s = f"<polyline class=ln fill=none stroke='{col}' stroke-width=2 stroke-linejoin=round points='{' '.join(f'{x(i):.1f},{y(v):.1f}' for i, v in enumerate(vs))}'/>"
         for i, v in enumerate(vs):
-            g += f"<circle cx={x(i):.1f} cy={y(v):.1f} r=7 fill=transparent><title>{e(name)} · {e(labels[i])}: {fmt.format(v)} {e(unit)}</title></circle>"
-        g += f"<circle cx={x(len(vs) - 1):.1f} cy={y(vs[-1]):.1f} r=4 fill='{col}' stroke='var(--card)' stroke-width=2 />"
-    legend = "<div class=lg>" + "".join(f"<span><i style='background:var(--s{n + 1})'></i>{e(s[0])}</span>" for n, s in enumerate(series)) + "</div>" if len(series) > 1 else ""
+            s += f"<circle cx={x(i):.1f} cy={y(v):.1f} r=7 fill=transparent><title>{e(name)} · {e(labels[i])}: {fmt.format(v)} {e(unit)}</title></circle>"
+        g += CL.group(n, s + f"<circle cx={x(len(vs) - 1):.1f} cy={y(vs[-1]):.1f} r=4 fill='{col}' stroke='var(--card)' stroke-width=2 />")
+    legend = CL.legend([(n, f"var(--s{n + 1})", s[0]) for n, s in enumerate(series)]) if len(series) > 1 else ""
     table = _table(["시점"] + [s[0] for s in series], [[l] + [fmt.format(s[1][i]) for s in series] for i, l in enumerate(labels)])
-    return (f"<figure><figcaption>{e(title)}</figcaption>{legend}<svg viewBox='0 0 {w} {h}' role=img aria-label='{e(title)}'>{g}</svg>"
+    return (f"<figure{' data-lgw' if legend else ''}><figcaption>{e(title)}</figcaption>{legend}<svg viewBox='0 0 {w} {h}' role=img aria-label='{e(title)}'>{g}</svg>"
             + (f"<div class=meta>{note}</div>" if note else "") + table + "</figure>")
 
 
@@ -103,7 +104,7 @@ def build():
         cards += (f"<section class=card{attr(meta)}><h3><a href='{url}'>{e(meta['title'])}</a></h3><div class=meta>{e(meta['date'])} 조사 · 🤖 {e(meta['llm'])} · {''.join(f'<span class=chip>{e(t)}</span>' for t in meta['tags'])}</div>"
                   f"<p>{e(meta['summary'])}</p><ul>{''.join(f'<li>{e(p)}</li>' for p in meta['points'])}</ul></section>")
         page = f"<div class=nb><p class=meta><a href='newbiz.html'>💡 New Business 목록</a> · {nav}</p>{m.body()}</div>"
-        R.write_article(url.removesuffix(".html"), meta["title"], CSS + page, "💡", llm=meta["llm"], code=[f"{m.__name__}.py", *meta["code"], "newbiz.py"])
+        R.write_article(url.removesuffix(".html"), meta["title"], CSS + page, "💡", llm=meta["llm"], code=[f"{m.__name__}.py", *meta["code"], "newbiz.py", "chartlegend.py"])
     table = "".join(f"<tr{attr(m.META)}><td><a href='newbiz_{m.META['slug']}.html'>{e(m.META['title'])}</a></td><td>{e(m.META['verdict'])}</td><td>{e(m.META['date'])}</td><td>{e(m.META['llm'])}</td></tr>" for m in mods)
     filt = LF.bar([("tag", "🏷️ 주제", LF.counted(t for m in mods for t in m.META["tags"])), ("llm", "🤖 작성 AI", LF.counted(m.META["llm"] for m in mods))], date_label="조사 기간")
     body = (f"<div class=nb><h1>💡 New Business</h1><p class=meta>사업 아이템 조사 모음 · {len(mods)}건 · {nav}</p>{filt}"
