@@ -41,6 +41,12 @@ def page(title, body, icon="▶️"):
     if "data-lgw" in body: body += chartlegend.ASSETS
     return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
 
+def wd(day):
+    """처리 이름(2026-12-07_0100-agy 또는 2026-12-07)의 요일 '(월)'. 날짜가 아니면 빈 문자열."""
+    import datetime
+    try: return "(" + "월화수목금토일"[datetime.date.fromisoformat(str(day)[:10]).weekday()] + ")"
+    except ValueError: return ""
+
 def llm_note(llm):
     return f"<p class=meta>🤖 글 작성 AI 모델: <b>{e(llm)}</b> · 그래프·계산값은 코드가 만듭니다</p>"
 
@@ -185,7 +191,7 @@ def build_day(con, day):
     vs = con.execute("SELECT * FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (day,)).fetchall()
     done = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? AND c.status!='pending' ORDER BY c.check_date, c.id", (day[:10],)).fetchall()
     g = grouped(vs)
-    body = f"<h1>🗓️ {e(day)} 처리 리포트</h1><p class=meta>영상 {len(vs)}개 · 카테고리별 → 비슷한 주제(2단계 태그)별 → 업로드일 오래된 순 · <a href='index.html'>🏠 홈</a></p>"
+    body = f"<h1>🗓️ {wd(day)} {e(day)} 처리 리포트</h1><p class=meta>영상 {len(vs)}개 · 카테고리별 → 비슷한 주제(2단계 태그)별 → 업로드일 오래된 순 · <a href='index.html'>🏠 홈</a></p>"
     import report_extra, daynews
     body += daynews.block(con, day)
     body += report_extra.macro_block(con, day[:10])
@@ -201,7 +207,7 @@ def build_day(con, day):
             body += f"<h3 class=sub-h>{e(t)} <span class=meta>({len(items)}) · {e(items[0]['upload_date'] or '-')} ~ {e(items[-1]['upload_date'] or '-')}</span></h3>"
             body += "".join(card(con, v) for v in items)
     import opinions
-    (OUT / f"{day}.html").write_text(page(f"{day} 리포트", opinions.OP_CSS + body + opinions.OP_JS, "🗓️"), encoding="utf-8")
+    (OUT / f"{day}.html").write_text(page(f"{wd(day)} {day} 리포트", opinions.OP_CSS + body + opinions.OP_JS, "🗓️"), encoding="utf-8")
 
 
 FLOW_CSS = """<style>
@@ -292,7 +298,7 @@ def build_all(con):
         n, cats = con.execute("SELECT count(*), group_concat(DISTINCT category) FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)).fetchone()
         who = ", ".join(r[0] or "-" for r in con.execute("SELECT DISTINCT owner FROM videos WHERE COALESCE(run_id,processed_date)=? AND status='done'", (d,)))
         nck = con.execute("SELECT count(*) FROM checks WHERE checked_at=? AND status!='pending'", (d[:10],)).fetchone()[0]    # 날짜 페이지의 '확인한 항목' 수와 같다
-        rows.append(f"<tr><td><a href='{d}.html'>{d}</a><td>{n}<td>{nck}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(',') if x)}</tr>")
+        rows.append(f"<tr><td><a href='{d}.html'>{wd(d)} {d}</a><td>{n}<td>{nck}<td>👤 {e(who)}<td>{' '.join(CAT_ICON.get(x, '📌') + e(x) for x in (cats or '').split(',') if x)}</tr>")
         if d[:10] not in shown: rows[-1] += daynews.home_row(news, d, 5); shown.add(d[:10])      # 같은 날 실행이 여럿이면 사건은 한 번만
     runs_table = lambda xs, ident: f"<table id={ident}><tr><th>🗓️ 처리(날짜_시분-LLM)<th>영상 수<th>확인한 수<th>저장한 사람<th>카테고리</tr>{''.join(xs)}</table>"
     daynews.build(con, days, runs_table(rows, "all-runs"), len(rows))

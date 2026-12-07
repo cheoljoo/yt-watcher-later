@@ -94,13 +94,17 @@ def gen_map(con, st):
 
 def gen_values(con, st):
     I.merge_duplicates(con)
-    g = I.gather_values(con)
+    key = os.environ.get("YT_RUN") or D.today()
+    if st.get("values_run") == key: return                      # 이번 실행에서는 이미 받았다(next 를 부를 때마다 다시 받지 않게)
+    st["values_run"] = key; save_state(st)
+    g = I.gather_values(con, retry=True)                      # 오늘 처음이면 전부, 일부만 있으면 빠진 것만 다시(네트워크가 잠깐 끊겼던 날)
     if g: print(f"   실제 값 {g[0]}/{g[1]}개 기록 (출처 없음 {g[2]}개는 건너뜀)", file=sys.stderr)
+    if I.LAST_FAILED: print(f"   값을 못 받은 지표 {len(I.LAST_FAILED)}개: {', '.join(I.LAST_FAILED[:6])}{' …' if len(I.LAST_FAILED) > 6 else ''}", file=sys.stderr)
     try:
-        import leading_fetch; leading_fetch.run_if_stale()      # 선행지수 페이지용 장기 시계열(하루 한 번)
+        import leading_fetch; leading_fetch.run_if_stale()      # 선행지수 페이지용 장기 시계열(하루 한 번, 못 받은 계열은 다음 실행에서 다시)
     except Exception as ex: print(f"   선행지수 시계열 갱신 실패: {ex}", file=sys.stderr)
     try:
-        import delinq_fetch; delinq_fetch.run_if_stale()      # 연체율 사례의 장기 시계열(하루 한 번)
+        import delinq_fetch; delinq_fetch.run_if_stale()      # 연체율 사례의 장기 시계열(같은 방식)
     except Exception as ex: print(f"   연체율 시계열 갱신 실패: {ex}", file=sys.stderr)
     try:
         import hubdata

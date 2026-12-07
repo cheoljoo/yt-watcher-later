@@ -1,6 +1,7 @@
 """수집 단계: 여러 영상을 yt-dlp로 병렬 수집. 429가 나면 병렬 수를 줄이고, 잠잠하면 다시 늘린다.
 모든 yt-dlp 경고/오류 로그는 모아서 logs/collect-YYYY-MM-DD.log 에 남긴다."""
 import pathlib, time
+import netfail
 from concurrent.futures import ThreadPoolExecutor
 from collect import collect, RateLimited
 import db as D
@@ -26,6 +27,7 @@ def collect_many(videos, cfg):
                 limited += bool(col.get("sub_429"))      # 자막 429 도 속도 조절 신호
             else:
                 bad[v["id"]] = str(err); lines.append(f"[{v['id']}] 수집 실패: {str(err)[:200]}")
+                if netfail.classify(err) in ("DNS", "시간 초과", "연결 거부", "연결 불가", "연결 끊김", "TLS"): netfail.record("www.youtube.com", err, f"영상 수집 {v['id']}")
                 limited += isinstance(err, RateLimited)
         if limited:
             strikes += 1; new = max(1, workers // 2)

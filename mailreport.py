@@ -11,7 +11,7 @@
 개발 서버 메일에는 'AI 사용량'(claude·agy 토큰, 이번 실행이 쓴 5시간·7일 사용률; cronreport.py 의 기록)이 들어간다.
 메일에는 '실행 환경'(sysinfo.py: 컴퓨터 이름, IP, 작업 폴더, git, 실행 계정)을 함께 적는다.
 MAIL_TO 는 쉼표로 여러 명. 설정이 없으면 보내지 않고 넘어간다. 메일 실패는 실행 결과에 영향을 주지 않는다."""
-import argparse, collections, datetime, gzip, html, os, pathlib, re, smtplib, sqlite3, subprocess, sys
+import argparse, collections, datetime, gzip, html, json, os, pathlib, re, smtplib, sqlite3, subprocess, sys, time
 from email.message import EmailMessage
 import db as D, role
 
@@ -21,7 +21,10 @@ ENV_FILE = ROOT / ".env"                                 # 메일 설정
 LAST_HEAD = ROOT / "data" / "_mail" / "last_head"      # 지난 메일 때의 소스 커밋
 LOG_LIMIT = 1024 * 1024                                  # 이보다 큰 첨부는 gzip
 LIST_LIMIT = 30                                          # 본문의 목록 하나에 보여 줄 최대 건수
-PROBLEM = re.compile(r"실패(?! 0)|오류|Traceback|Error\b|stalled|403 Forbidden|거부 [1-9]")
+PROBLEM = re.compile(r"실패(?! 0)|오류|Traceback|Error\b|stalled|403 Forbidden|거부 [1-9]|네트워크 주의|값을 못 받은 지표")
+UNSENT = ROOT / "data" / "_mail" / "unsent"             # 보내지 못한 메일(다음 메일 때 다시 보낸다)
+SEND_TRIES = 3
+SEND_WAIT = (10, 30)                                     # 재시도 사이 기다리는 초(DNS 가 잠깐 끊긴 경우)
 
 
 def read_env(path):
@@ -134,7 +137,18 @@ def ai_usage(data):
             f'{small(f"실행 {html.escape(run)} · 사용률(%)에는 같은 계정의 다른 사용도 섞입니다. claude 와 agy 는 한도가 서로 달라 더하지 않습니다.")}</div>')
 
 
-def build(diff, names, label, status, meta, problems, commits, report_url, env_items=None, usage=None):
+def net_card(data):
+    """data = cronreport.net_rows() 결과 (점검 표, 실패 요약 글) 또는 None. 문제가 없으면 한 줄만."""
+    if not data: return ""
+    rows, text, bad = data
+    if not bad: return small(f"🌐 네트워크 점검: 모두 정상 ({len(rows)}곳)" + (f" · {html.escape(text)}" if text else ""))
+    trs = "".join(f'<tr><td style="padding:3px 10px 3px 0">{html.escape(n)}</td><td style="padding:3px 0">{"✅" if ok else "❌ " + html.escape(why)}</td></tr>' for n, ok, why in rows)
+    return (f'<div class="card" style="background:#ffffff;border:1px solid #d9822b;border-radius:10px;padding:14px 16px;margin:0 0 12px">'
+            f'<div style="font-weight:700;margin-bottom:6px">🌐 네트워크 문제가 있었습니다</div><table style="font-size:13px;border-collapse:collapse">{trs}</table>'
+            + (f'<div style="margin-top:6px">{html.escape(text)}</div>' if text else "") + '</div>')
+
+
+def build(diff, names, label, status, meta, problems, commits, report_url, env_items=None, usage=None, net=None):
     added = lambda t: diff.get(t, ([], [], 0))[0]
     touched = lambda t: diff.get(t, ([], [], 0))[0] + diff.get(t, ([], [], 0))[1]
     name = lambda vid: link(names.get(vid, (vid, ""))[1], esc(names.get(vid, (vid, ""))[0], 120))
@@ -167,7 +181,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url, env_i
     where = {"kr": "🇰🇷 한국", "world": "🌍 해외"}
     news = [f"<b>{where.get(r.get('region'), esc(r.get('region')))}</b> {link(r.get('url'), esc(r.get('title')))}" + small(f"{esc(r.get('date'))} · {esc(r.get('category'))} · {esc(r.get('source'))}")
             + f"<div>{esc(r.get('detail'), 500)}</div>" for r in sorted(touched("day_events"), key=lambda r: (r.get("date") or "", r.get("region") or ""))]
-    body = section("전날의 가장 큰 경제 사건", news) + ai_usage(usage) + "".join([
+    body = net_card(net) + section("전날의 가장 큰 경제 사건", news) + ai_usage(usage) + "".join([
         section("확인이 필요한 로그", [esc(p, 400) for p in problems]),
         section("새 영상", videos), section("다시 분석한 영상", analyses), section("서비스 서버에서 받은 입력", inputs),
         section("의견", opinions), section("페이지 댓글", comments), section("액션 보고서", reports_), section("버튼(직접 해보기·의견 action·인상 깊은 영상)", marks), section("인상 깊었던 영상 추가", marked),
@@ -250,15 +264,60 @@ def send(conf, service, subject, page, files):
     return True
 
 
+def _send_retry(conf, gmail, subject, page, files):
+    """일시적인 네트워크 오류(DNS 등)는 잠깐 기다렸다 다시. 설정이 없어 안 보낸 것(False)은 재시도하지 않는다."""
+    last = None
+    for i in range(SEND_TRIES):
+        try: return send(conf, gmail, subject, page, files)
+        except Exception as e:
+            last = e
+            if i < SEND_TRIES - 1: print(f"메일 발송 실패({'Gmail' if gmail else '사내 릴레이'}) {i + 1}/{SEND_TRIES}회: {e!r} — {SEND_WAIT[min(i, len(SEND_WAIT) - 1)]}초 뒤 다시"); time.sleep(SEND_WAIT[min(i, len(SEND_WAIT) - 1)])
+    raise last
+
+
 def deliver(conf, service, subject, page, files):
-    """서비스 서버는 Gmail 한 곳. 개발 서버는 회사 릴레이, 그리고 Gmail 설정이 있으면 Gmail 에도. 한쪽이 실패해도 다른 쪽은 보낸다. 반환: 한 곳이라도 보냈는지."""
+    """서비스 서버는 Gmail 한 곳. 개발 서버는 회사 릴레이, 그리고 Gmail 설정이 있으면 Gmail 에도. 한쪽이 실패해도 다른 쪽은 보낸다. 반환: 한 곳이라도 보냈는지.
+    둘 다 못 보냈으면(설정이 없는 경우는 제외) 메일을 data/_mail/unsent/ 에 저장해 다음 메일 때 다시 보낸다."""
     ways = [service]
     if not service and conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD"): ways.append(True)
-    sent = False
+    sent, failed = False, False
     for gmail in ways:
-        try: sent = send(conf, gmail, subject, page, files) or sent
-        except Exception as e: print(f"메일 발송 실패({'Gmail' if gmail else '사내 릴레이'}): {e!r}")
+        try: sent = _send_retry(conf, gmail, subject, page, files) or sent
+        except Exception as e:
+            failed = True; print(f"메일 발송 실패({'Gmail' if gmail else '사내 릴레이'}): {e!r}")
+            try:
+                import netfail; netfail.record("smtp.gmail.com" if gmail else (conf.get("SMTP_HOST") or "smtp"), e, "결과 메일")
+            except Exception: pass
+    if failed and not sent: print(f"메일을 보내지 못해 저장했습니다: {save_unsent(subject, page)}")
     return sent
+
+
+def save_unsent(subject, page):
+    UNSENT.mkdir(parents=True, exist_ok=True)
+    p = UNSENT / f"{datetime.datetime.now():%Y%m%d-%H%M%S}.json"
+    p.write_text(json.dumps({"subject": subject, "page": page}, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def resend_unsent(conf, service):
+    """지난번에 못 보낸 메일을 지금 다시 보낸다(최대 5통, 오래된 것부터). 보낸 것은 지운다. 반환: 보낸 수."""
+    n = 0
+    for p in sorted(UNSENT.glob("*.json"))[:5] if UNSENT.exists() else []:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if deliver_once(conf, service, "[재발송] " + d["subject"], d["page"]): p.unlink(); n += 1
+        except Exception as e: print(f"못 보낸 메일 재발송 실패({p.name}): {e!r}")
+    return n
+
+
+def deliver_once(conf, service, subject, page):
+    """저장했다 다시 보내는 메일용: 저장을 또 하지 않고 한 곳이라도 가면 성공."""
+    ways = [service] + ([True] if not service and conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD") else [])
+    ok = False
+    for gmail in ways:
+        try: ok = send(conf, gmail, subject, page, []) or ok
+        except Exception as e: print(f"재발송 실패({'Gmail' if gmail else '사내 릴레이'}): {e!r}")
+    return ok
 
 
 def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, started=None):
@@ -270,6 +329,8 @@ def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, st
     diff = diff_db(old, new) if old.exists() and new.exists() else {}
     text = note if note is not None else (pathlib.Path(log).read_text(encoding="utf-8", errors="replace") if log and pathlib.Path(log).exists() else "")
     problems = [redact(l, hide) for l in text.splitlines() if (l.startswith('{"event":"result"') and '"status":"SUCCESS"' not in l) or (PROBLEM.search(l) and not l.startswith('{"'))]
+    pending = len(list(UNSENT.glob("*.json"))) if UNSENT.exists() else 0
+    if pending: problems.append(f"지난번 결과 메일 {pending}통을 보내지 못했습니다(data/_mail/unsent/). 이 메일이 가면 이어서 다시 보냅니다")
     status = "실패" if exit_code else ("확인 필요" if problems else "정상")
     now = datetime.datetime.now()
     meta = f"{now:%Y-%m-%d %H:%M} 기준"
@@ -289,7 +350,12 @@ def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, st
             import cronreport
             usage = cronreport.usage_rows(os.environ.get("YT_RUN"))
         except Exception as e: print(f"AI 사용량 생략: {e!r}")
-    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""), env_items, usage)
+    net = None
+    try:
+        import cronreport
+        net = cronreport.net_rows(os.environ.get("YT_RUN"))
+    except Exception as e: print(f"네트워크 점검 결과 생략: {e!r}")
+    page, counts = build(diff, titles(new) if new.exists() else {}, role.label(), status, meta, problems, commits, conf.get("REPORT_URL", ""), env_items, usage, net)
     page = redact(page, hide)
     summary = " · ".join(f"{k} {n}" for k, n in counts if n) or "새 내용 없음"
     subject = f"[yt-watcher-later][{role.label()}] {status} · {summary} ({now:%Y-%m-%d})"
@@ -299,6 +365,8 @@ def report(since=None, log=None, exit_code=0, dry=None, note=None, tail=None, st
     sent = deliver(conf, service, subject, page, attachments(log, start, hide, tail))
     if sent:
         LAST_HEAD.parent.mkdir(parents=True, exist_ok=True); LAST_HEAD.write_text(head + "\n", encoding="utf-8")
+        again = resend_unsent(conf, service)
+        if again: print(f"지난번에 못 보낸 메일 {again}통을 다시 보냈습니다")
     return sent
 
 

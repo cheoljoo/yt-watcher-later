@@ -279,6 +279,14 @@ Apache License 2.0 — [LICENSE](LICENSE) 참고.
 - 브라질: 기준금리·IPCA 는 브라질 중앙은행 SGS(`bcb`), 10년물 금리는 재무부 Tesouro Direto(`tesouro`), 헤알 환율은 Yahoo. 재무부 사이트는 사내망에서 직접 접속이 막혀 프록시가 있는 환경에서만 받아진다.
 - agy 의 웹 검색이 주는 Google 중계 주소는 `linkfix.py` 가 저장할 때 원문 주소로 바꾼다(못 바꾸면 그대로 두고 `work.py finish` 때 다시 시도).
 
+
+## 네트워크 점검과 장애 대비
+- **시작 전 점검(`netcheck.py wait`)**: `run_skill.sh` 가 시작할 때 YouTube·FRED·Yahoo·ECOS·뉴욕 연준·GitHub·AI(claude·agy)·메일 서버에 닿는지 본다. 쓰는 AI 에 닿지 않으면 `netcheck_tries`(4)번, `netcheck_wait_sec`(120초) 간격으로 기다렸다 다시 보고, 끝까지 안 되면 **작업을 하지 않고 종료코드 3 으로 끝낸다**(결과 메일은 '실패'로 나간다, 다음 실행에서 이어서 처리). 나머지 곳이 안 되는 것은 알리기만 한다.
+- **못 받은 것 기록(`netfail.py`)**: 시세·금투협·뉴욕 연준·영상 수집·hub·메일에서 실패하면 `data/_net/fail-날짜.jsonl` 에 호스트·종류(DNS·시간 초과·연결 거부·TLS·HTTP 번호)와 함께 남기고, 실행 끝에 `netcheck.py summary` 가 "네트워크 실패 N건 — 호스트별"을 실행 로그에 적는다(N 이 있으면 결과 메일이 '확인 필요').
+- **재시도**: 지표 값은 이번 실행에서 처음 받을 때 오늘 값이 일부만 있으면 최근 10일 안에 값이 있던 지표 중 빠진 것만 다시 받는다. 선행지수·연체율 장기 시계열은 오늘 못 받은 계열만 다시 받는다.
+- **메일**: 보내기에 실패하면 10초·30초 뒤 다시 하고(회사 서버와 Gmail 각각), 둘 다 안 되면 `data/_mail/unsent/` 에 저장했다가 다음 메일을 보낼 때 "[재발송]"으로 다시 보낸다. 결과 메일에는 점검 결과 칸이 붙는다.
+- **연습**: `NETCHECK_FAKE_DOWN=agy NETCHECK_TRIES=2 NETCHECK_WAIT=1 YT_NO_MAIL=1 ./run_skill.sh --agy --no-collect --no-finish` — agy 가 안 되는 것처럼 보고 작업 전에 멈추는지 본다(DB 는 건드리지 않음). `uv run netcheck.py` 는 한 번 점검만 한다.
+
 ## 실행 결과 메일 (mailreport.py)
 
 실행이 끝나면 바뀐 내용(새 영상·분석·받은 입력·의견·확인 판정·표별 변화·새 커밋)을 HTML 메일(라이트/다크)로 보내고 로그를 첨부한다.

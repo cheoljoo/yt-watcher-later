@@ -2,11 +2,12 @@
 
   uv run delinq_fetch.py            # 전부 받아 저장(실패한 계열은 이전 값 유지)
   uv run delinq_fetch.py us_card    # 하나만"""
-import csv, datetime, io, json, re, sys, time, urllib.parse, urllib.request, zipfile
+import csv, datetime, io, json, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 from xml.etree import ElementTree as ET
 import db as D
 import marketdata as M
 import hubdata
+import netfail
 import delinq_data as S
 
 DDL = """CREATE TABLE IF NOT EXISTS delinq_series(sid TEXT, date TEXT, value REAL, PRIMARY KEY(sid, date));
@@ -56,7 +57,9 @@ def _nyfed_book():
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r: z = zipfile.ZipFile(io.BytesIO(r.read()))
             break
-        except Exception: continue
+        except Exception as ex:
+            if not (isinstance(ex, urllib.error.HTTPError) and ex.code in (403, 404)): netfail.record(url, ex, "뉴욕 연준 xlsx")       # 아직 안 나온 분기의 404 는 정상
+            continue
     else: raise RuntimeError("뉴욕 연준 보고 파일을 받지 못함")
     rid = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
     rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
@@ -146,11 +149,13 @@ def run(only=None):
 
 
 def run_if_stale():
-    """오늘 이미 받았으면 건너뛴다. 실패해도 호출한 쪽 실행에는 영향 없다."""
+    """오늘 이미 받은 계열은 건너뛰고, 오늘 못 받은(또는 오래된) 계열만 받는다 — 네트워크가 끊겼던 날 일부만 받았어도 다음 실행에서 채워진다. 실패해도 호출한 쪽 실행에는 영향 없다."""
     con = D.connect(); con.executescript(DDL)
-    r = con.execute("SELECT max(fetched_at) FROM delinq_meta").fetchone()[0]
-    if r and r[:10] == D.today(): return False
-    run(); return True
+    fresh = {r[0] for r in con.execute("SELECT sid FROM delinq_meta WHERE substr(fetched_at,1,10)=?", (D.today(),))}
+    todo = [x for x in [x[0] for x in S.SERIES] if x not in fresh]
+    if not todo: return False
+    for sid in todo: run(sid)
+    return True
 
 
 if __name__ == "__main__":

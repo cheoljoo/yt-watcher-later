@@ -177,16 +177,26 @@ def _line(ind, value, value_date, prev, chg, direction):
     return (f"{ind['name']} | 단위 {ind['unit'] or '-'} | 기준 {ind['baseline'] or '-'} | 현재 {_fmt(value)} ({value_date}) | "
             f"직전 {_fmt(prev) if prev is not None else '-'} | 변화 {chg}% | 추세 {direction}")
 
-def gather_values(con, force=False, ids=None):
+LAST_FAILED = []          # 마지막 gather_values 에서 값을 못 받은 지표 이름
+
+
+def gather_values(con, force=False, ids=None, retry=False):
     """(코드) 활성 지표의 실제 시세를 받아 오늘 값·변화·신호를 저장한다(의미 해설은 비워 둠). 이미 수집했으면 None.
     ids: 이 지표들만 받는다(새로 추가한 지표를 그날 바로 채울 때 — 이미 받은 다른 지표의 값·해설은 건드리지 않는다)."""
     today = D.today()
-    if not force and not ids and con.execute("SELECT 1 FROM indicator_values WHERE date=? LIMIT 1", (today,)).fetchone(): return None
+    has_today = con.execute("SELECT 1 FROM indicator_values WHERE date=? LIMIT 1", (today,)).fetchone()
+    if not force and not ids and has_today and not retry: return None
     inds = con.execute(f"SELECT * FROM indicators WHERE active=1 AND source IN {marketdata.SOURCES} AND symbol!=''").fetchall()
     if ids: inds = [x for x in inds if x["id"] in set(ids)]
+    elif retry and has_today and not force:        # 오늘 일부만 받았을 때: 최근 10일 안에 값이 있던(= 평소 잘 받던) 지표 중 오늘 값이 빠진 것만 다시
+        got = {r[0] for r in con.execute("SELECT indicator_id FROM indicator_values WHERE date=?", (today,))}
+        recent = {r[0] for r in con.execute("SELECT DISTINCT indicator_id FROM indicator_values WHERE date>=date(?, '-10 day') AND date<? AND value IS NOT NULL", (today, today))}
+        inds = [x for x in inds if x["id"] not in got and x["id"] in recent]
+        if not inds: return None
     skipped = con.execute("SELECT count(*) FROM indicators WHERE active=1 AND (source IS NULL OR source='none' OR symbol='')").fetchone()[0]
     with ThreadPoolExecutor(5) as ex: series = list(ex.map(lambda i: marketdata.fetch(i["source"], i["symbol"]), inds))
     n = 0
+    LAST_FAILED[:] = [ind["name"] for ind, rows in zip(inds, series) if not rows]
     for ind, rows in zip(inds, series):
         if not rows: continue                                  # 못 구한 지표는 그날 건너뜀(값을 만들지 않음)
         a = analyze_series(ind, rows)

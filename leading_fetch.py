@@ -155,11 +155,13 @@ def run(only=None):
 
 
 def run_if_stale():
-    """오늘 이미 받았으면 건너뛴다(cron 하루 여러 번 실행 대비). 실패해도 호출한 쪽 실행에는 영향 없다."""
+    """오늘 이미 받은 계열은 건너뛰고, 오늘 못 받은(또는 오래된) 계열만 받는다 — 네트워크가 끊겼던 날 일부만 받았어도 다음 실행에서 채워진다. 실패해도 호출한 쪽 실행에는 영향 없다."""
     con = D.connect(); con.executescript(DDL)
-    r = con.execute("SELECT max(fetched_at) FROM leading_meta").fetchone()[0]
-    if r and r[:10] == D.today(): return False
-    run(); return True
+    fresh = {r[0] for r in con.execute("SELECT sid FROM leading_meta WHERE substr(fetched_at,1,10)=?", (D.today(),))}
+    todo = [x for x in [x[0] for x in RAW] if x not in fresh]
+    if not todo: return False
+    for sid in todo: run(sid)
+    return True
 
 
 if __name__ == "__main__":

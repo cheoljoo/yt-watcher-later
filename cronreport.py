@@ -174,6 +174,24 @@ def usage_report(run, start, end):
     return "\n".join(out)
 
 
+def net_rows(run=None):
+    """결과 메일용: (점검 표 [(이름, 정상?, 이유)], 한 줄 설명, 문제 있었나). 기록이 없으면 None."""
+    got = [r for r in records() if r["kind"] in ("netcheck", "netfail")]
+    run = run or next((r["run"] for r in reversed(got) if r["run"] != "manual"), None)
+    chk = [r for r in got if r["run"] == run and r["kind"] == "netcheck"]
+    fail = [r for r in got if r["run"] == run and r["kind"] == "netfail"]
+    if not chk and not fail: return None
+    rows, notes = [], []
+    if chk:
+        c = chk[-1]; rows = [(h["name"], h["ok"], h["why"]) for h in c["hosts"].values()]
+        if c["tries"] > 1: notes.append(f"점검 {c['tries']}번" + (" 끝에 돌아옴" if c["ok"] else " 모두 실패"))
+        if not c["ok"]: notes.append("꼭 필요한 곳에 닿지 못해 실행을 건너뜀")
+    f = fail[-1] if fail else None
+    if f and f["total"]: notes.append(f"못 받은 것 {f['total']}건(" + ", ".join(f"{h} {sum(c.values())}" for h, c in f["hosts"].items()) + ")")
+    bad = any(not ok for _, ok, _ in rows) or bool(f and f["total"])
+    return rows, " · ".join(notes), bad
+
+
 def usage_rows(run=None):
     """결과 메일의 'AI 사용량' 표: (실행 이름, [(항목, claude 값, agy 값)]). 기록(logs/usage.jsonl)만 읽고 사용률을 새로 묻지 않는다. 기록이 없으면 None."""
     got = records()
@@ -198,6 +216,20 @@ def usage_rows(run=None):
                  row("세션·호출", lambda t: f"{tok[t]['calls']}"),
                  row("이번 실행이 쓴 5시간", used("5h")), row("이번 실행이 쓴 7일", used("7d")),
                  row("끝난 때 5시간 사용", level("5h")), row("끝난 때 7일 사용", level("7d"))]
+
+
+def net_report(run):
+    """## 네트워크 — 시작 전 점검과 이번 실행에서 못 받은 것."""
+    got = [r for r in records() if r["run"] == run and r["kind"] in ("netcheck", "netfail")]
+    if not got: return "## 네트워크\n- 점검 기록 없음(이 기능이 생기기 전 실행이거나 점검을 건너뜀)"
+    out = ["## 네트워크"]
+    for r in got:
+        if r["kind"] == "netcheck":
+            down = [h["name"] + f"({h['why']})" for h in r["hosts"].values() if not h["ok"]]
+            out.append(f"- 시작 전 점검 {r['tries']}번 · {'통과' if r['ok'] else '**실패(실행 건너뜀)**'}" + (f" · 닿지 않은 곳: {', '.join(down)}" if down else " · 모든 곳 정상") + (f" · 기다린 뒤 돌아온 곳: {', '.join(r['recovered'])}" if r.get("recovered") else ""))
+        else:
+            out.append(f"- 못 받은 것 {r['total']}건 · 서버 오류 응답 {r['http']}건" + (" — " + ", ".join(f"{h} {dict(c)}" for h, c in r["hosts"].items()) if r["total"] else ""))
+    return "\n".join(out)
 
 
 def db_report(start):
@@ -254,7 +286,7 @@ def report(run=None, psncs=False):
     if not names: return "실행 로그(logs/run-*.log)가 없습니다."
     run = run or names[-1]
     head, start, end = log_report(run)
-    parts = [head, db_report(start or run[:10]), usage_report(run, start, end)]
+    parts = [head, net_report(run), db_report(start or run[:10]), usage_report(run, start, end)]
     i = names.index(run)
     if i:
         prev = names[i - 1]

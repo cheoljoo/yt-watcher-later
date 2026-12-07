@@ -2,16 +2,19 @@
 금융투자협회 FreeSIS(고객예탁금·신용융자 잔고 등 증시 자금).
 반환: [(YYYY-MM-DD, 값), ...] 오래된 순. 실패하면 None."""
 import csv, datetime, io, json, time, urllib.request, urllib.parse
+import netfail
 import hubdata
 
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) yt-watcher-later"}
 
 def _get(url, tries=3, ua=UA):
+    last = None
     for i in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=20) as r: return r.read().decode("utf-8")
-        except Exception:
-            time.sleep(2 * (i + 1))
+        except Exception as ex:
+            last = ex; time.sleep(2 * (i + 1))
+    if last is not None: netfail.record(url, last, "시세 받기")        # 조용히 None 만 돌려주면 실패가 보이지 않는다
     return None
 
 def yahoo(symbol, back=None):
@@ -206,7 +209,9 @@ def kofia(symbol, back=None):
                 req = urllib.request.Request("https://freesis.kofia.or.kr/meta/getMetaDataList.do", data=body, headers={
                     "Content-Type": "application/json;charset=UTF-8", "User-Agent": UA["User-Agent"], "Referer": "https://freesis.kofia.or.kr/"})
                 with urllib.request.urlopen(req, timeout=20) as r: d = json.loads(r.read().decode("utf-8")); break
-            except Exception: d = None; time.sleep(2 * (i + 1))
+            except Exception as ex:
+                d = None; time.sleep(2 * (i + 1))
+                if i == 2: netfail.record("https://freesis.kofia.or.kr/", ex, "금투협 증시자금")
         rows = [(f"{x['TMPV1'][:4]}-{x['TMPV1'][4:6]}-{x['TMPV1'][6:]}", x[col.upper()] * scale) for x in (d or {}).get("ds1", []) if x.get(col.upper()) is not None]
         return sorted(rows) or None
     except Exception: return None

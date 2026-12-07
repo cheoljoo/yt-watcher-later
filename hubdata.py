@@ -8,6 +8,7 @@
 위치: 환경변수 MARKET_DATA_HUB_DIR (기본 ~/market-data-hub). YT_NO_HUB=1 이면 쓰지 않는다.
 """
 import datetime, os, pathlib, re, sys, threading
+import netfail
 
 PROJECT = "yt-watcher-later"
 MAX_AGE = datetime.timedelta(hours=1)
@@ -46,10 +47,11 @@ def rows(source, key):
         if h is None: return None
         found = h.price(*key.split(":", 1), max_age=MAX_AGE) if source == "yahoo" else h.series(source, key, MAX_AGE)
         if found.stale:
-            print(f"  hub: {source} {key} 를 새로 받지 못해 직접 받습니다", file=sys.stderr); return None
+            print(f"  hub: {source} {key} 를 새로 받지 못해 직접 받습니다", file=sys.stderr); netfail.record(f"hub:{source}", RuntimeError("hub 가 새로 받지 못함"), key); return None
         return found.rows
     except Exception as ex:
         print(f"  hub: {source} {key} 실패({type(ex).__name__}: {str(ex)[:80]}) — 직접 받습니다", file=sys.stderr)
+        netfail.record(f"hub:{source}", ex, key)
         return None
 
 

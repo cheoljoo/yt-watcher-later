@@ -28,9 +28,11 @@ ROUNDS=${ROUNDS:-4}; BUDGET=${BUDGET:-700000}
 # 이번 실행의 로그를 따로 남기고, 끝나면(실패해도) 결과 메일을 보낸다 (mailreport.py; 설정이 없으면 넘어감, YT_NO_MAIL=1 이면 안 보냄)
 mkdir -p logs; RUNLOG="logs/run-$YT_RUN.log"; STARTED="$(date '+%F %T')"
 exec > >(tee -a "$RUNLOG") 2>&1
-send_report() { rc=$?; uv run cronreport.py snapshot end; [ "${YT_NO_MAIL:-0}" = 1 ] && return; sleep 1; uv run mailreport.py --since "$STARTED" --log "$RUNLOG" --exit "$rc"; }
+send_report() { rc=$?; uv run netcheck.py summary; uv run cronreport.py snapshot end; [ "${YT_NO_MAIL:-0}" = 1 ] && return; sleep 1; uv run mailreport.py --since "$STARTED" --log "$RUNLOG" --exit "$rc"; }
 trap send_report EXIT
 echo "===== $(date '+%F %T') 시작 (스킬 모드, 역할 $ROLE, 도구 $TOOL, 모델 $YT_MODEL) ====="
+# 시작 전 네트워크 점검: 쓰는 AI 에 닿지 않으면 기다렸다 다시 보고, 끝까지 안 되면 이번 실행을 건너뛴다(종료코드 3 → 결과 메일이 '실패'로 나감). 나머지 곳은 알리기만 한다
+uv run netcheck.py wait --tool "$TOOL" || { echo "$(date '+%F %T') 네트워크 점검 실패 — 이번 실행을 건너뜀 (다음 실행에서 이어서 처리)"; exit 3; }
 uv run dbbackup.py keep-previous || echo "갱신 전 DB 사본 만들기 실패(계속)"   # data/watchlater.db.bak 한 개(덮어씀)
 if [ "$ROLE" = dev ]; then   # 개발 서버: 서비스 서버의 inbox(의견·액션·별표)를 받아 DB 에 반영한 뒤 시작
   uv run inbox_apply.py; rc=$?

@@ -2,6 +2,7 @@
 중계 주소는 시간이 지나면 열리지 않을 수 있다. AI 결과를 저장할 때(work.py submit) 바꾸고, 그때 못 바꾼 것은 work.py finish 가 다시 시도한다.
 원문 주소를 못 얻으면 중계 주소를 그대로 둔다(출처를 지우지 않음)."""
 import re, urllib.error, urllib.parse, urllib.request
+import netfail
 
 PAT = re.compile(r"https://vertexaisearch\.cloud\.google\.com/grounding-api-redirect/[A-Za-z0-9_\-=]+")
 _CACHE = {}
@@ -16,7 +17,7 @@ def resolve(url):
         try: urllib.request.build_opener(_NoFollow).open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15)
         except urllib.error.HTTPError as e:
             if 300 <= e.code < 400: loc = e.headers.get("Location")
-        except Exception: pass
+        except Exception as ex: netfail.record(url, ex, "검색 중계 주소 풀기")
         if loc:
             try: loc = loc.encode("latin-1").decode("utf-8")      # 한글 주소가 그대로 온 경우
             except UnicodeError: pass
