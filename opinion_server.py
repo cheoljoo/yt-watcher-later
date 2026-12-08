@@ -6,10 +6,10 @@
 토큰: ~/.config/yt-watcher-later/token (프로젝트 밖, git 에 올리지 않음).   실행: uv run opinion_server.py"""
 import hmac, json, os, pathlib, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import db as D, opinions as O, comments as C, action_report as AR, checkstar as CS, inbox, role
+import db as D, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK, inbox, role
 
 PORT = int(os.environ.get("OPINION_PORT", "8650"))
-GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions": O.opinion_actions_json, "/stars": O.stars_json, "/check_stars": CS.stars_json, "/action_reports": AR.all_json}
+GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions": O.opinion_actions_json, "/stars": O.stars_json, "/check_stars": CS.stars_json, "/action_reports": AR.all_json, "/markers": MK.all_json}
 # 경로 -> (inbox 이벤트 종류, DB 에 반영하는 함수(con, id, text, on))
 POSTS = {
     "/save": ("opinion", lambda c, v, t, on: O.save_mine(c, v, t)),
@@ -25,6 +25,8 @@ POSTS = {
     "/action_report_status": ("action_report_status", lambda c, v, t, on: AR.set_status(c, v, t or "")),   # selected | drop
     "/comment": ("comment", lambda c, v, t, on: C.add(c, v, ask_ai=on, **json.loads(t))),     # v=페이지 키, t={cid,author,body}, on=AI 응답 요청
     "/comment_ai": ("comment_ai", lambda c, v, t, on: C.request_ai(c, v)),                      # v=댓글 id
+    "/marker": ("marker", lambda c, v, t, on: MK.save(c, v, t)),                                 # v=item_key(생성) 또는 빈 문자열(색 변경)
+    "/marker_delete": ("marker_delete", lambda c, v, t, on: MK.delete(c, v)),                    # v=marker id
 }
 TOKEN_FILE = pathlib.Path.home() / ".config" / "yt-watcher-later" / "token"
 
@@ -60,6 +62,10 @@ class H(BaseHTTPRequestHandler):
             vid, text, on = str(d["id"]), (None if raw_text is None else str(raw_text)), bool(d.get("on", True))
             if path == "/comment":                  # 댓글 id 는 여기서 한 번만 만든다(inbox 로 개발 서버까지 같은 id)
                 text, on = json.dumps({"cid": uuid.uuid4().hex, "author": str(d.get("author", "")), "body": text or ""}, ensure_ascii=False), bool(d.get("ai", False))
+            elif path == "/marker":
+                payload = json.loads(text or "{}")
+                if not payload.get("mid"): payload["mid"] = uuid.uuid4().hex
+                text = json.dumps(payload, ensure_ascii=False)
         except Exception: return self._send(400, {"ok": False, "message": "요청 형식이 잘못됐습니다"})
         con = D.connect()
         try:
@@ -70,15 +76,19 @@ class H(BaseHTTPRequestHandler):
                 except Exception as ex: print("inbox 기록 실패:", ex, flush=True)
             if ok and not path.startswith("/comment") and path != "/check_star":     # 댓글·확인 항목 별표는 페이지가 열릴 때 API 로 읽으므로 다시 만들 것이 없다
                 try:                       # 해당 페이지 즉시 갱신
-                    if path == "/save": O.build(con)
-                    if path == "/action_report_status": AR.build(con)      # 목록·보고서의 배지와 버튼
-                    if path == "/star":
-                        import highlight; highlight.build(con)
-                    else:                  # 액션 페이지는 의견 내용도 보여 주므로 의견 저장 때도 다시 만든다
-                        import actions; actions.build(con)
+                    if path in ("/marker", "/marker_delete"): MK.build(con)
+                    else:
+                        if path == "/save": O.build(con)
+                        if path == "/action_report_status": AR.build(con)      # 목록·보고서의 배지와 버튼
+                        if path == "/star":
+                            import highlight; highlight.build(con)
+                        else:                  # 액션 페이지는 의견 내용도 보여 주므로 의견 저장 때도 다시 만든다
+                            import actions; actions.build(con)
                 except Exception as ex: print("페이지 갱신 실패:", ex, flush=True)
         finally: con.close()
-        self._send(200 if ok else 409, {"ok": ok, "message": msg})
+        res = {"ok": ok, "message": msg}
+        if ok and path == "/marker": res["id"] = payload["mid"]
+        self._send(200 if ok else 409, res)
 
     def log_message(self, *a): pass
 

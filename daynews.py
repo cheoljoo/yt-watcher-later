@@ -88,7 +88,7 @@ def block(con, run_day):
         x = got.get(key)
         if not x: h += f"<p><b>{label}</b> <span class=meta>확인하지 못했습니다</span></p>"; continue
         src = _link(x, e(x["source"] or "원문") + " ›") if x["url"] else e(x["source"]) + " (기사 링크 없음)"
-        h += f"<p><b>{label}</b> <span class=chip>{e(x['category'])}</span><br><b>{e(x['title'])}</b><br>{e(x['detail'])}<br><span class=meta>{src} · 🤖 {e(x['llm'] or '-')}</span></p>"
+        h += f"<p id='dn-{e(d)}-{key}' data-hl-item='daynews:{e(d)}:{key}' data-hl-title='큰 경제 사건({e(d)} {e(label)}): {e(x['title'])}' data-hl-url='{e(run_day)}.html#dn-{e(d)}-{key}'><b>{label}</b> <span class=chip>{e(x['category'])}</span><br><b>{e(x['title'])}</b><br>{e(x['detail'])}<br><span class=meta>{src} · 🤖 {e(x['llm'] or '-')}</span></p>"
     return h + f"<p class=meta><a href='{PAGE}'>날짜별로 모아 보기 ›</a></p>" + "<p class=meta>AI 가 웹 검색으로 고른 것이라 '가장 큰 일'의 판단은 다를 수 있습니다. 해외는 시차 때문에 그날 밤(한국 시간)에 끝나지 않은 장은 담기지 않습니다.</p></section>"
 
 
@@ -97,7 +97,7 @@ def home_row(events, run_day, columns):
     d = event_date(run_day); got = events.get(d)
     if not got: return ""
     parts = "".join(f"<br><b>{label}</b> {_link(got[k], e(got[k]['title']))}" for k, label in REGIONS if k in got)
-    return f"<tr class=dn><td colspan={columns}><span class=meta>📰 전날({e(d[5:])}) 큰 경제 사건 · <a href='{PAGE}'>모아 보기 ›</a></span>{parts}</tr>"
+    return f"<tr class=dn id='dn-home-{e(d)}' data-hl-item='daynews:{e(d)}' data-hl-title='큰 경제 사건({e(d)})' data-hl-url='{e(run_day)}.html'><td colspan={columns}><span class=meta>📰 전날({e(d[5:])}) 큰 경제 사건 · <a href='{PAGE}'>모아 보기 ›</a></span>{parts}</tr>"
 
 
 PAGE = "daynews.html"       # 날짜별로 모은 목록

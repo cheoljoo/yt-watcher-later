@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS highlights(          -- 제일 인상 깊은 영상 �
 );
 CREATE TABLE IF NOT EXISTS stars(video_id TEXT PRIMARY KEY, on_flag INTEGER DEFAULT 1, on_at TEXT);  -- '인상 깊은 영상' 별표(리포트 ⭐ 버튼). on_flag=1 인 영상이 highlights.html 에 보인다
 CREATE TABLE IF NOT EXISTS check_stars(check_id INTEGER PRIMARY KEY, on_flag INTEGER DEFAULT 1, on_at TEXT);  -- 확인 항목의 중요 별표(checkstar.py)
+CREATE TABLE IF NOT EXISTS text_markers(      -- 홈·일일 리포트 본문 형광펜 표시(markers.py)
+  id TEXT PRIMARY KEY, page TEXT, item_key TEXT, item_title TEXT, item_url TEXT,
+  color TEXT, quote TEXT, prefix TEXT, suffix TEXT, start_off INTEGER, end_off INTEGER,
+  created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_markers_item ON text_markers(item_key);
 CREATE INDEX IF NOT EXISTS idx_runs_video ON analysis_runs(video_id);
 CREATE INDEX IF NOT EXISTS idx_checks_due ON checks(status, check_date);
 CREATE INDEX IF NOT EXISTS idx_videos_date ON videos(processed_date);

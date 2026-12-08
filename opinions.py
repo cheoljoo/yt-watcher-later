@@ -300,7 +300,8 @@ def _item(r, filt=True, tag="", oa_on=False):
     """의견 한 항목(접힌 details). filt=True 이면 목록 페이지용 필터 속성과 hidden 을 붙인다."""
     has = bool(r["ai_reply"])
     attrs = (f" hidden data-ai={1 if has else 0} data-d='{e((r['my_at'] or '0000')[:10])}' data-c='{e(r['category'] or '기타')}' data-s='{e((r['category'] or '기타') + '/' + (r['subtag'] or '기타'))}'") if filt else ""
-    return (f"<details class=oi{attrs}>"
+    hl = f" id='op-{e(r['video_id'])}' data-hl-item='opinion:{e(r['video_id'])}' data-hl-title='의견: {e(r['title'])}' data-hl-url='{e(target(r['video_id'], r['page'])[0])}'"
+    return (f"<details class=oi{attrs}{hl}>"
             f"<summary><b class=t><span class=no></span>{_nosc(r['video_id'])}{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{e((r['my_at'] or '')[:10])}</span>"
             f"<div class=cl>💬 {e(_head(r['my_opinion']))}</div>" + (f"<div class='cl ai'>🤖 {e(_head(r['ai_reply']))}</div>" if has else "") + "</summary>"
             f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · 내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{e(target(r['video_id'], r['page'])[0])}'>{target(r['video_id'], r['page'])[1]} 가기 ›</a></div>"

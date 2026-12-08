@@ -19,7 +19,7 @@ def _wave_xy(t, W=460, X0=30, CY=100, A=62):
     """t(0~1) -> 화면 좌표. 바닥(t=0,1) -> 상승 -> 정점(t=0.5) -> 하강. y = -cos(2πt)."""
     return X0 + t * W, CY + A * math.cos(2 * math.pi * t)
 
-def macro_block(con, day=None):
+def macro_block(con, day=None, page_url=""):
     """매크로 주기를 사인 곡선으로 보여준다: 6단계를 색으로 나누고, 현재 위치(●)와 최근 위치(○)를 곡선 위에 찍는다. 설명은 접어서 표시."""
     hist = con.execute("SELECT * FROM macro_daily WHERE date<=? ORDER BY date DESC LIMIT 8", (day or "9999-12-31",)).fetchall()
     cur = hist[0] if hist else None
@@ -45,7 +45,11 @@ def macro_block(con, day=None):
     svg += "</svg>"
     det = "".join(f"<details><summary><b>{i + 1}. {e(n_)}</b>{' ← 현재' if i == ci else ''}</summary><p>{e(d)}</p></details>" for i, (n_, d) in enumerate(CYCLE))
     why = (f"<details open><summary><b>위치 판단 근거</b> <span class=meta>({e(cur['date'])} · 🤖 {e(cur['llm'] or '-')})</span></summary><p>{e(cur['reason'])}</p></details>") if cur else "<p class=meta>아직 위치 판단 기록이 없습니다.</p>"
-    return f"<section class=card><h3>🧭 매크로 주기와 현재 위치</h3><p class=meta>곡선은 경기 순환을 단순화한 모형입니다. ●는 오늘 판단한 위치, ○는 최근 판단(마우스를 올리면 날짜).</p>{svg}{why}{det}</section>"
+    hl = ""
+    if cur:
+        u = f"{page_url}#macro-{cur['date']}" if page_url else f"indicators.html#macro-{cur['date']}"
+        hl = f" id='macro-{e(cur['date'])}' data-hl-item='macro:{e(cur['date'])}' data-hl-title='매크로 국면({e(cur['date'])}): {e(cur['phase'])}' data-hl-url='{e(u)}'"
+    return f"<section class=card{hl}><h3>🧭 매크로 주기와 현재 위치</h3><p class=meta>곡선은 경기 순환을 단순화한 모형입니다. ●는 오늘 판단한 위치, ○는 최근 판단(마우스를 올리면 날짜).</p>{svg}{why}{det}</section>"
 
 def _vlink(c):
     if not c["video_id"]: return "✍️ 직접 등록"

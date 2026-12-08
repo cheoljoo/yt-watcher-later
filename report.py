@@ -132,14 +132,15 @@ def _trend_name(con, name):
 def dur(s): return f"{s//3600}:{s%3600//60:02d}:{s%60:02d}" if s and s >= 3600 else (f"{s//60}:{s%60:02d}" if s else "-")
 def num(n): return f"{n:,}" if isinstance(n, int) else "-"
 
-def checks_table(rows, with_video=False):
+def checks_table(rows, with_video=False, page_url=""):
     if not rows: return ""
     h = "<table class=num><tr><th>📅 확인일<th>🎯 대상<th>🔎 확인할 것 / 영상의 예상<th>상태·결과</tr>"
     for c in rows:
         res = f"<span class=st-{c['status']}>{ST_ICON.get(c['status'], '')} {e(c['status'])}</span>"
         if c["checked_at"]: res += f" ({e(c['checked_at'])})<br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> {e(c['reason'] or '')}"
         vid = f"<br>{nosc(c['video_id'])}<span class=meta>{e((c['title'] or '')[:40])}</span>" if with_video else ""
-        h += f"<tr><td>{e(c['check_date'])}{checkstar.button(c['id'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"
+        tr_at = f" id='ck-{c['id']}' data-hl-item='check:{c['id']}' data-hl-title='확인 항목: {e(c['target'])}' data-hl-url='{e(page_url)}#ck-{c['id']}'" if with_video else ""
+        h += f"<tr{tr_at}><td>{e(c['check_date'])}{checkstar.button(c['id'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"
     return h + "</table>"
 
 def other_runs(con, v):
@@ -164,7 +165,8 @@ def card(con, v):
     ppl = con.execute("SELECT name,role FROM people WHERE video_id=?", (vid,)).fetchall()
     lks = con.execute("SELECT url,kind,context FROM links WHERE video_id=?", (vid,)).fetchall()
     chk = con.execute("SELECT * FROM checks WHERE video_id=? ORDER BY check_date", (vid,)).fetchall()
-    h = f"<section class='card vc' id='v-{vid}'><h3>{nosc(vid)}<a href='{e(v['url'])}'>{e(v['title'])}</a></h3>"
+    item_url = f"{(v['run_id'] or v['processed_date'] or '')}.html#v-{vid}"
+    h = f"<section class='card vc' id='v-{vid}' data-hl-item='video:{e(vid)}' data-hl-title='{e(v['title'] or vid)}' data-hl-url='{e(item_url)}'><h3>{nosc(vid)}<a href='{e(v['url'])}'>{e(v['title'])}</a></h3>"
     h += f"<div class=meta>👤 {e(v['owner'] or '-')} 님이 저장 · 📺 <a href='{e(v['channel_url'] or '#')}'>{e(v['channel'] or '')}</a> · 업로드 {e(v['upload_date'] or '-')} · {dur(v['duration_sec'])} · 조회 {num(v['view_count'])} · 👍 {num(v['like_count'])} · 댓글 {num(v['comment_count'])}"
     h += f" · 본 날짜 {e(v['watched_at'] or '미기록')}"
     h += f" · 🤖 {e(v['engine'] or 'claude')} · {e(v['model'] or '-')}</div>"
@@ -230,20 +232,20 @@ def build_day(con, day):
     body = f"<h1>🗓️ {wd(day)} {e(day)} 처리 리포트</h1><p class=meta>영상 {len(vs)}개 · 카테고리별 → 비슷한 주제(2단계 태그)별 → 업로드일 오래된 순 · <a href='index.html'>🏠 홈</a></p>"
     import report_extra, daynews
     body += daynews.block(con, day)
-    body += report_extra.macro_block(con, day[:10])
+    body += report_extra.macro_block(con, day[:10], f"{day}.html")
     if day[:10] == D.today(): body += backlog_block(con)
     toc = "".join(f"<a class=chip href='#c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} {sum(len(x) for _, x in subs)}</a>" for i, (c, subs) in enumerate(g))
     body += f"<p>{toc}</p>"
     if done:                              # 확인한 항목은 접어 둔다. 접힌 상태에서도 별표 수가 보인다(checkstar 의 .ck-count)
-        body += f"<section class='card due'><details class=ck-done><summary><h3>✅ {e(day[:10])}에 확인한 항목 ({len(done)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>{checks_table(done, True)}</details></section>"
+        body += f"<section class='card due'><details class=ck-done><summary><h3>✅ {e(day[:10])}에 확인한 항목 ({len(done)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>{checks_table(done, True, f'{day}.html')}</details></section>"
     else: body += f"<section class='card due'><h3>✅ {e(day[:10])}에 확인한 항목 (0)</h3><p class=meta>이날 확인한 항목이 없습니다.</p></section>"
     for i, (c, subs) in enumerate(g):
         body += f"<h2 class=cat-h id='c{i}'>{CAT_ICON.get(c, '📌')} {e(c)} <span class=meta>({sum(len(x) for _, x in subs)})</span></h2>"
         for t, items in subs:
             body += f"<h3 class=sub-h>{e(t)} <span class=meta>({len(items)}) · {e(items[0]['upload_date'] or '-')} ~ {e(items[-1]['upload_date'] or '-')}</span></h3>"
             body += "".join(card(con, v) for v in items)
-    import opinions
-    (OUT / f"{day}.html").write_text(page(f"{wd(day)} {day} 리포트", opinions.OP_CSS + body + opinions.OP_JS, "🗓️"), encoding="utf-8")
+    import opinions, markers
+    (OUT / f"{day}.html").write_text(page(f"{wd(day)} {day} 리포트", opinions.OP_CSS + body + opinions.OP_JS + markers.assets(day), "🗓️"), encoding="utf-8")
 
 
 FLOW_CSS = """<style>
@@ -300,6 +302,7 @@ def how_block():
                                ("opinions.html", "💬 나와 AI 의견", "내가 남긴 의견과 AI 의견"),
                                ("actions.html", "🎯 액션", "직접 해봐야 할 것(동영상·나의 의견)과 처리완료"),
                                ("highlights.html", "⭐ 인상 깊은 영상", "왼쪽 목록·오른쪽 상세"),
+                               ("markers.html", "🖍️ 형광펜", "홈·일일 리포트에서 형광펜으로 표시한 문장 모음(색·개수 필터)"),
                                ("todo.html", "📝 TODO", "나중에 만들 것(의견·액션 가능)")]),
             ("📈 나의 성향", [("stats.html", "📈 시청 성향", "많이 보는 채널·인물(주제별 TOP30)"),
                             ("stats_channels.html", "📺 모든 채널", "시청한 모든 채널")]),
@@ -343,7 +346,7 @@ def build_all(con):
     yday = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.checked_at=? ORDER BY c.check_date, c.id", (last,)).fetchall()
     late = con.execute("SELECT c.*, v.title FROM checks c LEFT JOIN videos v ON v.id=c.video_id WHERE c.status='pending' AND c.check_date<? ORDER BY c.check_date", (D.today(),)).fetchall()
     import role
-    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='todo.html'>📝 TODO</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
+    body = f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='markers.html'>🖍️ 형광펜</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='todo.html'>📝 TODO</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
     import search
     body = body.replace("</h1>", "</h1>" + search.widget(), 1)      # 제목 바로 아래 검색창
     body += how_block()
@@ -351,7 +354,7 @@ def build_all(con):
     import opinions as OPN
     opn = OPN.day_block(con, last, {c["video_id"] for c in yday})
     body += f"<section class=card><h3>✅ 어제 확인한 항목 ({len(yday)})</h3><p class=meta>확인일이 어제까지인 항목을 {e(last[:10])} 새벽 실행에서 AI가 판정한 결과입니다. 오늘 날짜 항목은 내일 새벽에 확인합니다.</p>"
-    body += checks_table(yday, True) if yday else f"<p class=meta>{e(last[:10])}에 확인한 항목이 없습니다.</p>"
+    body += checks_table(yday, True, "index.html") if yday else f"<p class=meta>{e(last[:10])}에 확인한 항목이 없습니다.</p>"
     body += opn + "</section>"
     import action_report as ARP
     body += ARP.home_block(con, last)
@@ -360,10 +363,11 @@ def build_all(con):
     if late:                      # 한 번 실행의 판정 수를 넘겨 밀린 것은 읽을 거리가 아니므로 접어 둔다
         import autocheck
         body += (f"<section class='card due'><details class=ck-done><summary><h3>🟠 확인 차례를 기다리는 항목 ({len(late)})</h3><span class='ck-count meta'></span> <span class=meta>— 눌러서 펼치기</span></summary>"
-                 f"<p class=meta>확인일이 지난 항목은 오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인합니다(평소에는 하루 한 번). 남은 것(사용량 한도 등으로 못 한 것 포함)은 다음 실행에서 이어서 합니다.</p>{checks_table(late, True)}</details></section>")
+                 f"<p class=meta>확인일이 지난 항목은 오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인합니다(평소에는 하루 한 번). 남은 것(사용량 한도 등으로 못 한 것 포함)은 다음 실행에서 이어서 합니다.</p>{checks_table(late, True, 'index.html')}</details></section>")
     body += runs_table(rows[:HOME_RUNS], "runs")
     if len(rows) > HOME_RUNS: body += f"<p><a href='{daynews.PAGE}#all'>🗓️ 최근 {HOME_RUNS}개만 보입니다 · 전체 처리 리포트 {len(rows)}개와 날짜별 큰 경제 사건 보기 ›</a></p>"
-    (OUT / "index.html").write_text(page("WL 리포트", body), encoding="utf-8")
+    import markers
+    (OUT / "index.html").write_text(page("WL 리포트", body + markers.assets("index")), encoding="utf-8")
     import report_extra; report_extra.build(con)
     import stats; stats.build(con)
     import indicator_trends; indicator_trends.build(con)
@@ -380,5 +384,6 @@ def build_all(con):
     import linkage; linkage.build(con)
     import rich; rich.build(con)
     import actions; actions.build(con)
+    markers.build(con)
     todo.build(con)
     print(f"리포트 생성: {OUT.resolve()}/index.html ({len(days)}일)", flush=True)

@@ -111,7 +111,7 @@ def home_block(con):
     """홈: 오늘 새벽 실행에서 저장한 항목(요약+원문 링크). 없으면 빈 문자열."""
     rows = con.execute("SELECT * FROM rich_ideas WHERE date=? ORDER BY tier IS NULL, tier='100-300', id", (D.today(),)).fetchall()
     if not rows: return ""
-    items = "".join(f"<div style='margin:10px 0'><b>{e(r['title'])}</b> <span class=meta>💵 {e(tier_label(r['tier']))} · 🏷️ {e(r['topic'])} · 📰 기사 {e(r['pub_date'] or '날짜 미확인')} · 🏢 {e(r['source'] or '')}</span>"
+    items = "".join(f"<div id='rh-{r['id']}' data-hl-item='rich:{r['id']}' data-hl-title='부자들: {e(r['title'])}' data-hl-url='rich.html#r-{r['id']}' style='margin:10px 0'><b>{e(r['title'])}</b> <span class=meta>💵 {e(tier_label(r['tier']))} · 🏷️ {e(r['topic'])} · 📰 기사 {e(r['pub_date'] or '날짜 미확인')} · 🏢 {e(r['source'] or '')}</span>"
                     f"<div style='white-space:pre-wrap;font-size:14px'>{e(r['summary'])}</div><a href='{e(r['url'])}' target=_blank rel=noopener>원문 보기 ›</a> "
                     f"<a class=meta href='rich.html#r-{r['id']}'>의견 쓰기·전체 보기 ›</a></div>" for r in rows)
     return f"<section class=card><h3>💰 오늘의 부자들 투자 방법 ({len(rows)})</h3><p class=meta>오늘 새벽 웹 검색으로 찾은 것입니다. 지난 것은 <a href='rich.html'>부자들 페이지</a>에서 찾아 봅니다.</p>{items}</section>"

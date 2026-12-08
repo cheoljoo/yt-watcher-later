@@ -544,7 +544,7 @@ def card_link(con, vid):
 def home_block(con, day):
     rows = con.execute("SELECT * FROM action_reports WHERE substr(done_at,1,10)=? ORDER BY done_at", (day,)).fetchall()
     if not rows: return ""
-    items = "".join(f"<div style='margin:10px 0'>{badge(r)}<a href='{e(r['path'])}'><b>{e(r['title'] or r['video_id'])}</b></a>"
+    items = "".join(f"<div id='ar-home-{e(r['video_id'])}' data-hl-item='ar:{e(r['video_id'])}' data-hl-title='액션 보고서: {e(r['title'] or r['video_id'])}' data-hl-url='{e(r['path'])}' style='margin:10px 0'>{badge(r)}<a href='{e(r['path'])}'><b>{e(r['title'] or r['video_id'])}</b></a>"
                     f"<div style='font-size:14px'>{e(r['summary'] or '')}</div><span class=meta>🤖 {e(r['llm'] or '')} · 출발점: {e((subject(con, r['video_id']) or {}).get('title') or r['video_id'])}</span></div>" for r in rows)
     return f"<section class=card><h3>📑 오늘 만들어진 액션 보고서 ({len(rows)})</h3>{items}<p class=meta><a href='action_report_list.html'>보고서 전체 보기 ›</a> · <a href='actions.html'>액션 페이지 ›</a></p></section>"
 
