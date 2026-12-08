@@ -223,13 +223,50 @@ class EventBook:
         return ("<h2 class=cat-h>📰 주별 큰 일 (한국·미국·세계)</h2><p class=meta>주마다 한국·미국·세계에서 경제에 가장 큰 영향을 준 일 1개씩입니다(큰 일이 없는 곳은 비움). 일부는 웹 검색, 일부는 AI(Gemini·Claude)가 정리한 내용이라 틀릴 수 있습니다.</p>"
                 f"<div style='overflow-x:auto'><table><tr><th>주<th>🇰🇷 한국<th>🇺🇸 미국<th>🌐 세계</tr>{rows}</table></div>")
 
+SOLO_JS = """<script>(function(){
+var raw=new URLSearchParams(location.search).get('id');if(!raw)return;
+var ids=raw.split(',').map(function(s){return s.trim().replace(/^i-/,'')}).filter(Boolean);
+var bar=document.getElementById('tr-one-bar');
+var targets=[];ids.forEach(function(id){var el=document.getElementById('i-'+id);if(el&&targets.indexOf(el)<0)targets.push(el)});
+function mkLink(href,txt){var a=document.createElement('a');a.href=href;a.textContent=txt;return a}
+if(!targets.length){
+  if(bar){bar.style.display='flex';bar.style.justifyContent='space-between';bar.style.alignItems='center';bar.style.flexWrap='wrap';bar.style.gap='8px';
+    var sp=document.createElement('span');sp.textContent='⚠️ 요청한 지표('+raw+')를 찾지 못했습니다. 전체 목록을 보여 줍니다.';
+    bar.appendChild(sp);bar.appendChild(mkLink('indicator_trends.html','📉 전체 지표 추이 보기'));}
+  return;
+}
+document.body.classList.add('tr-one');
+var keep={};targets.forEach(function(el){keep[el.id]=1});
+document.querySelectorAll('.ind-it').forEach(function(x){x.hidden=!keep[x.id]});
+document.querySelectorAll('.ind-grp').forEach(function(h){h.hidden=true});
+['tr-sit','tr-bar'].forEach(function(id){var el=document.getElementById(id);if(el)el.hidden=true});
+var wks={};targets.forEach(function(el){el.querySelectorAll('a[href^="#wk-"]').forEach(function(a){wks[a.getAttribute('href').slice(1)]=1})});
+var wkBox=document.getElementById('tr-wk'),anyWk=false;
+if(wkBox){
+  wkBox.querySelectorAll('tr[id^="wk-"]').forEach(function(tr){var show=!!wks[tr.id];tr.hidden=!show;if(show)anyWk=true});
+  if(!anyWk)wkBox.hidden=true;
+}
+var names=targets.map(function(el){return el.dataset.title||el.id});
+document.title=names.join(', ')+' — 지표 추이';
+if(bar){
+  bar.style.display='flex';bar.style.justifyContent='space-between';bar.style.alignItems='center';bar.style.flexWrap='wrap';bar.style.gap='8px';
+  var left=document.createElement('div');
+  var b=document.createElement('b');b.textContent='🎯 선택한 지표만 보기: '+names.join(' · ');left.appendChild(b);
+  var cnt=document.createElement('span');cnt.className='meta';cnt.textContent=' ('+targets.length+'개)';left.appendChild(cnt);
+  bar.appendChild(left);
+  var link=mkLink('indicator_trends.html','📉 전체 지표 추이 모두 보기');link.style.fontWeight='600';bar.appendChild(link);
+}
+})();</script>"""
+
 def build(con):
     import indfilter as F
     ser, phase_days = collect(con)
     EB = EventBook(con)
     days = sorted({d for s in ser for d, _ in s["pts"]})
-    body = (f"<h1>📉 지표 추이</h1><p class=meta>날짜별로 DB에 쌓인 지표 값({days[0] if days else '-'} ~ {days[-1] if days else '-'}, {len(days)}일치, 그래프는 최근 {YEARS}년) · 지표 {len(ser)}개 · "
-            "<a href='indicators.html'>📊 지표 대시보드</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='index.html'>🏠 홈</a></p>")
+    body = ("<style>body.tr-one section.vc>h3::before{content:none}body.tr-one .tr-solo{display:none}</style>"
+            f"<h1>📉 지표 추이</h1><p class=meta>날짜별로 DB에 쌓인 지표 값({days[0] if days else '-'} ~ {days[-1] if days else '-'}, {len(days)}일치, 그래프는 최근 {YEARS}년) · 지표 {len(ser)}개 · "
+            "<a href='indicators.html'>📊 지표 대시보드</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='index.html'>🏠 홈</a></p>"
+            "<div id=tr-one-bar class=card style='display:none;padding:10px 14px;margin:10px 0'></div>")
     mac = con.execute("SELECT date, phase_index, phase FROM macro_daily ORDER BY date").fetchall()
     flips = [m for a, m in zip(mac, mac[1:]) if a["phase_index"] != m["phase_index"]]
     purple = ""
@@ -242,10 +279,10 @@ def build(con):
             else: groups.append((k, [m]))
         purple = "<p><b>🟣 보라 띠 — 매크로 위치가 바뀐 날</b></p><ul>" + "".join(
             "<li>" + " · ".join(f"<b>{m['date']}</b> {m['phase_index']}단계({e(m['phase'])})" for m in ms) + EB.html(ms[0]["date"]) for _k, ms in groups) + "</ul>"
-    body += "<section class=card><h3>🧭 전체 상황</h3>" + situation(con, ser) + purple + "<p class=meta>숫자로 자동 생성한 요약입니다. 지표별 원인 해석은 아래 카드의 'AI 해설'과 대시보드를 참고하세요. 이력이 쌓일수록 정확해집니다.</p></section>"
+    body += "<section class=card id=tr-sit><h3>🧭 전체 상황</h3>" + situation(con, ser) + purple + "<p class=meta>숫자로 자동 생성한 요약입니다. 지표별 원인 해석은 아래 카드의 'AI 해설'과 대시보드를 참고하세요. 이력이 쌓일수록 정확해집니다.</p></section>"
     body += ("<p class=meta>범례: <span style='color:#c0392b'>●</span> 붉은 큰 점 = 중요한 날(경고·임계값·방향 전환 신호, 또는 급변) · <span>●</span> 검정 점 = 처음·끝·최고·최저 값 · "
              "<span style='color:#7b5ea7'>▮</span> 보라색 띠 = 매크로 위치가 바뀐 날(설명은 맨 위 '전체 상황') · 붉은 점·보라 띠에 마우스를 올리면 이유와 📰 전주·해당 주의 큰 일이 보입니다 · 📰 줄은 주마다 🇰🇷한국·🇺🇸미국·🌐세계에서 경제·시장에 가장 큰 영향을 준 일 1개씩(큰 일이 없는 곳과 오늘이 든 주는 생략)</p>")
-    body += F.BAR
+    body += f"<div id=tr-bar>{F.BAR}</div>"
     cnt_k, cnt_kc = {}, {}
     for s in ser:
         k, c = F.country_of(s["ind"]), s["ind"]["category"] or "기타"
@@ -259,11 +296,12 @@ def build(con):
         last = s["rows"][-1]
         star = "⭐ " if s["ind"]["importance"] == "high" else ""
         km = {d: w + ("\n" + EB.text(d) if EB.text(d) else "") for d, w in s["km"].items()}      # 그래프 위 점에 마우스를 올리면 이유 + 전주·해당 주의 큰 일
-        body += (f"<section {F.attrs(s['ind'], cls='card vc')} id='i-{s['id']}'><h3>{star}{e(s['name'])}</h3>{chart(s['pts'], s['ind']['warn_low'], s['ind']['warn_high'], km, phase_tip)}"
+        solo = f"<a class='meta tr-solo' href='?id={s['id']}' style='font-weight:400;margin-left:8px;text-decoration:none' title='이 지표만 따로 보기'>🔗 단독 보기</a>"
+        body += (f"<section {F.attrs(s['ind'], cls='card vc')} id='i-{s['id']}' data-title='{e(s['name'])}'><h3>{star}{e(s['name'])}{solo}</h3>{chart(s['pts'], s['ind']['warn_low'], s['ind']['warn_high'], km, phase_tip)}"
                  f"<p>{e(explain(s['name'], s['ind']['unit'], s['pts'], s['rows'], s['ind']))}</p>")
         if km: body += "<p><b>🔴 중요한 날</b></p><ul>" + "".join(f"<li><b>{d}</b> {e(s['km'][d])}{EB.html(d)}" for d in km) + "</ul>"
         if last["meaning"]: body += f"<p class=meta>🤖 AI 해설({e(last['llm'] or '-')}, {last['date']}): {e(last['meaning'])}</p>"
         body += "</section>"
-    body += EB.section()
-    body += F.js()
+    body += f"<div id=tr-wk>{EB.section()}</div>"
+    body += F.js() + SOLO_JS
     (OUT / "indicator_trends.html").write_text(page("지표 추이", body, "📉"), encoding="utf-8")

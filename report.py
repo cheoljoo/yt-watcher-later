@@ -34,8 +34,8 @@ FLOAT = """<style>.fl{position:fixed;right:12px;bottom:18px;z-index:50;display:f
 <button type=button title='맨 뒤(아래)로' aria-label='맨 뒤로' onclick="window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'})">⏬</button></div>"""
 
 def page(title, body, icon="▶️"):
-    global _NOSC
-    _NOSC = None
+    global _NOSC, _TREND_MAP
+    _NOSC = _TREND_MAP = None
     checkstar.reset()
     if "class='ck-star" in body: body += checkstar.ASSETS
     if "data-lgw" in body: body += chartlegend.ASSETS
@@ -92,6 +92,42 @@ def no_script_ids():
 
 def nosc(vid):
     return NOSC_BADGE if vid in no_script_ids() else ""
+
+_TREND_MAP = None
+
+def trend_id(con, name):
+    """name 이 indicator_trends.html 에 그려지는 지표(별칭·띄어쓰기/대소문자 차이 포함)이면 대표 indicator id, 없으면 None."""
+    global _TREND_MAP
+    if _TREND_MAP is None:
+        import datetime, indicators, indicator_trends
+        cut = (datetime.date.today() - datetime.timedelta(days=int(indicator_trends.YEARS * 365.25))).isoformat()
+        shown = {r[0] for r in con.execute(
+            "SELECT DISTINCT i.id FROM indicators i JOIN indicator_values v ON v.indicator_id=i.id "
+            "WHERE i.alias_of IS NULL AND v.value IS NOT NULL AND v.date>=?", (cut,))}
+        all_rows = con.execute("SELECT id, name, alias_of FROM indicators ORDER BY id").fetchall()
+        parent = {r["id"]: r["alias_of"] for r in all_rows}
+        def root(iid):
+            seen = set()
+            while iid not in seen and parent.get(iid):
+                seen.add(iid); iid = parent[iid]
+            return iid
+        exact, norm = {}, {}
+        for r in all_rows:
+            rid = root(r["id"])
+            if rid in shown:
+                exact[r["name"]] = rid
+                norm.setdefault(indicators._key(r["name"]), rid)
+        _TREND_MAP = (exact, norm)
+    nm = (name or "").strip()
+    if not nm: return None
+    exact, norm = _TREND_MAP
+    if nm in exact: return exact[nm]
+    import indicators
+    return norm.get(indicators._key(nm))
+
+def _trend_name(con, name):
+    tid = trend_id(con, name)
+    return f"<a href='indicator_trends.html?id={tid}'><b>{e(name)}</b></a>" if tid else f"<b>{e(name)}</b>"
 
 def dur(s): return f"{s//3600}:{s%3600//60:02d}:{s%60:02d}" if s and s >= 3600 else (f"{s//60}:{s%60:02d}" if s else "-")
 def num(n): return f"{n:,}" if isinstance(n, int) else "-"
@@ -155,7 +191,7 @@ def card(con, v):
     if les: h += "<h2>🎓 이 영상에서 배울 점</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in les) + "</ul>"
     trk = (L(v["analysis_json"]) or {})
     trk = trk.get("track_metrics") if isinstance(trk, dict) else None
-    if trk: h += "<h2>📈 지표로 추적 (배울 점·확인할 것에서)</h2><ul>" + "".join(f"<li><b>{e(i['name'])}</b> — {e(i['why'])}</li>" for i in trk) + "</ul>"
+    if trk: h += "<h2>📈 지표로 추적 (배울 점·확인할 것에서)</h2><ul>" + "".join(f"<li>{_trend_name(con, i.get('name') or '')} — {e(i.get('why') or '')}</li>" for i in trk) + "</ul>"
     biz = L(v["business"])
     if biz:
         icon = {"가능": "💰", "조건부": "🟡", "어려움": "⚪"}.get(biz.get("possible"), "💰")
