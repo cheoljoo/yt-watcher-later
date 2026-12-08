@@ -275,11 +275,24 @@ def _send_retry(conf, gmail, subject, page, files):
     raise last
 
 
+def smtp_relay_off():
+    """사내 SMTP 릴레이 사용 중지 여부(YT_NO_SMTP=1 — 환경변수 또는 ~/.config/yt-watcher-later/run.env|env)."""
+    for v in (os.environ.get("YT_NO_SMTP"), read_env(CONF_DIR / "run.env").get("YT_NO_SMTP"), read_env(CONF_DIR / "env").get("YT_NO_SMTP")):
+        if str(v or "").strip().lower() in ("1", "true", "yes", "on"): return True
+    return False
+
+
+def _ways(conf, service):
+    if service: return [True]
+    ways = [] if smtp_relay_off() else [False]
+    if conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD"): ways.append(True)
+    return ways
+
+
 def deliver(conf, service, subject, page, files):
-    """서비스 서버는 Gmail 한 곳. 개발 서버는 회사 릴레이, 그리고 Gmail 설정이 있으면 Gmail 에도. 한쪽이 실패해도 다른 쪽은 보낸다. 반환: 한 곳이라도 보냈는지.
+    """서비스 서버는 Gmail 한 곳. 개발 서버는 회사 릴레이(YT_NO_SMTP=1 이면 건너뜀), 그리고 Gmail 설정이 있으면 Gmail 에도. 한쪽이 실패해도 다른 쪽은 보낸다. 반환: 한 곳이라도 보냈는지.
     둘 다 못 보냈으면(설정이 없는 경우는 제외) 메일을 data/_mail/unsent/ 에 저장해 다음 메일 때 다시 보낸다."""
-    ways = [service]
-    if not service and conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD"): ways.append(True)
+    ways = _ways(conf, service)
     sent, failed = False, False
     for gmail in ways:
         try: sent = _send_retry(conf, gmail, subject, page, files) or sent
@@ -312,7 +325,7 @@ def resend_unsent(conf, service):
 
 def deliver_once(conf, service, subject, page):
     """저장했다 다시 보내는 메일용: 저장을 또 하지 않고 한 곳이라도 가면 성공."""
-    ways = [service] + ([True] if not service and conf.get("GMAIL_SENDER") and conf.get("GMAIL_APP_PASSWORD") else [])
+    ways = _ways(conf, service)
     ok = False
     for gmail in ways:
         try: ok = send(conf, gmail, subject, page, []) or ok

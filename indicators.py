@@ -149,7 +149,7 @@ def _pct(a, b): return None if a is None or b in (None, 0) else (a - b) / abs(b)
 def analyze_series(ind, rows):
     """실제 시계열 -> 현재값/직전값/변화율/방향/신호. 신호 = 경고(급변) | 임계값 돌파 | 방향 전환."""
     last_d, last = rows[-1]; prev = rows[-2][1] if len(rows) > 1 else None
-    daily = ind["source"] in ("yahoo", "kofia", "multpl", "krx", "llama", "tesouro") or (ind["source"], ind["symbol"]) == ("bcb", "432")
+    daily = ind["source"] in ("yahoo", "kofia", "multpl", "ishares", "krx", "llama", "tesouro") or (ind["source"], ind["symbol"]) == ("bcb", "432")
     k = 5 if daily else 1                                    # 일간 시계열은 1주, 월간·분기 거시지표는 직전 발표 대비
     ref = rows[-1 - k][1] if len(rows) > k else prev
     ref2 = rows[-1 - 2 * k][1] if len(rows) > 2 * k else None
@@ -199,6 +199,15 @@ def gather_values(con, force=False, ids=None, retry=False):
     LAST_FAILED[:] = [ind["name"] for ind, rows in zip(inds, series) if not rows]
     for ind, rows in zip(inds, series):
         if not rows: continue                                  # 못 구한 지표는 그날 건너뜀(값을 만들지 않음)
+        if len(rows) < 2:
+            hist = [(r["value_date"] or r["date"], r["value"]) for r in con.execute(
+                "SELECT date, value_date, value FROM indicator_values WHERE indicator_id=? AND date<? AND value IS NOT NULL ORDER BY COALESCE(value_date, date) DESC, date DESC LIMIT 30",
+                (ind["id"], today))]
+            seen, prev_pts = {rows[-1][0]}, []
+            for d, v in hist:
+                if d not in seen: seen.add(d); prev_pts.append((d, v))
+                if len(prev_pts) >= 15: break
+            rows = sorted(prev_pts) + rows
         a = analyze_series(ind, rows)
         con.execute("INSERT OR REPLACE INTO indicator_values(indicator_id,date,value,value_text,value_date,prev_value,change_pct,direction,signal,signal_reason,meaning) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (ind["id"], today, a["value"], _fmt(a["value"]) + (" (전년 대비 %)" if ind["source"] == "fred" and ind["symbol"] in marketdata.YOY else (f" {ind['unit']}" if ind["unit"] else "")),

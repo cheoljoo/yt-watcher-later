@@ -35,7 +35,7 @@ def country_of(ind):
     if name in OVERRIDE: return OVERRIDE[name]
     src, sym = ind["source"] or "none", ind["symbol"] or ""
     if src in KR_SRC: return "kr"
-    if src == "multpl": return "us"
+    if src in ("multpl", "ishares"): return "us"
     if src == "fred":
         if sym in FRED_GL: return "gl"
         return "kr" if sym.startswith("KOR") or (_has(name, KR_STRONG) and not _has(name, US_STRONG)) else "us"   # FRED 에도 OECD 한국 계열이 있다

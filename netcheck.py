@@ -45,6 +45,8 @@ def probe(site):
             except urllib.error.HTTPError: pass                          # 서버가 답했으면 닿은 것
         else:
             if target == "SMTP":
+                import mailreport
+                if mailreport.smtp_relay_off(): return True, 0.0, "사용 안 함"
                 t = _smtp_target()
                 if not t: return True, 0.0, "설정 없음"
                 host, port = t

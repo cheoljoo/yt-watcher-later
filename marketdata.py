@@ -238,6 +238,25 @@ def multpl_history(symbol):
         return sorted(out) or None
     except Exception: return None
 
+def ishares(symbol):
+    """BlackRock iShares 미국 ETF 상품 페이지에서 기본 밸류에이션(기본 priceBook) 1점과 기준일(asOfDate)을 읽는다.
+    symbol 예: '239726/ishares-core-sp-500-etf:priceBook' (콜론 뒤 생략 시 priceBook)."""
+    import html as H, re
+    prod, _, key = symbol.partition(":")
+    key = key or "priceBook"
+    t = _get(f"https://www.ishares.com/us/products/{prod.lstrip('/')}",
+             ua={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"})
+    if not t: return None
+    try:
+        m = re.search(rf'(?:&quot;|"){re.escape(key)}(?:&quot;|"):\{{.*?\}}', t)
+        if not m: return None
+        obj = json.loads("{" + H.unescape(m.group(0)) + "}")[key]
+        v = float(str(obj["formattedValue"]).replace(",", ""))
+        d = str(obj.get("asOfDate") or "")
+        day = f"{d[:4]}-{d[4:6]}-{d[6:8]}" if re.fullmatch(r"\d{8}", d) else datetime.date.today().isoformat()
+        return [(day, v)]
+    except Exception: return None
+
 def _krx_session():
     """KRX 정보데이터시스템(data.krx.co.kr) 로그인 세션. KRX_ID/KRX_PW 는 ~/.config/yt-watcher-later/env. 이미 로그인돼 있으면(CD011) 중복 로그인을 허용해 이어 간다."""
     import requests
@@ -375,7 +394,7 @@ def tesouro(symbol, back=None):
         return sorted((d.isoformat(), v) for d, (_, v) in best.items()) or None
     except Exception: return None
 
-SOURCES = ("yahoo", "fred", "kofia", "multpl", "ecos", "rone", "krx", "sec", "llama", "bcb", "tesouro")           # 자동으로 값을 받을 수 있는 출처
+SOURCES = ("yahoo", "fred", "kofia", "multpl", "ishares", "ecos", "rone", "krx", "sec", "llama", "bcb", "tesouro")           # 자동으로 값을 받을 수 있는 출처
 
 def fetch(source, symbol, back=None):
     """back: 며칠 전까지의 이력을 받을지(1회성 이력 채우기). 없으면 평소처럼 최근 값만."""
@@ -389,5 +408,6 @@ def fetch(source, symbol, back=None):
     if source == "rone": return rone(symbol, back)
     if source == "sec": return sec(symbol, back)
     if source == "multpl": return (multpl_history(symbol) if back else None) or multpl(symbol)
+    if source == "ishares": return ishares(symbol)
     if source == "krx": return (krx_history(symbol, back // 30) if back else None) or krx(symbol)
     return None
