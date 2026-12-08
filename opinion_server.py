@@ -13,7 +13,7 @@ GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions":
 # 경로 -> (inbox 이벤트 종류, DB 에 반영하는 함수(con, id, text, on))
 POSTS = {
     "/save": ("opinion", lambda c, v, t, on: O.save_mine(c, v, t)),
-    "/action": ("action", lambda c, v, t, on: O.set_action(c, v, on)),
+    "/action": ("action", lambda c, v, t, on: O.set_action(c, v, on, t)),
     "/action_comment": ("action_comment", lambda c, v, t, on: O.save_action_comment(c, v, t)),
     "/action_done": ("action_done", lambda c, v, t, on: O.set_done(c, v, on)),
     "/opinion_action": ("opinion_action", lambda c, v, t, on: O.set_opinion_action(c, v, on)),
@@ -22,7 +22,7 @@ POSTS = {
     "/star": ("star", lambda c, v, t, on: O.set_star(c, v, on)),
     "/check_star": ("check_star", lambda c, v, t, on: CS.set_star(c, v, on)),              # 확인 항목의 중요 별표(v=checks.id)
     "/action_report": ("action_report", lambda c, v, t, on: AR.request(c, v, on)),          # 별도 페이지 생성(LLM) 요청/취소
-    "/action_report_status": ("action_report_status", lambda c, v, t, on: AR.set_status(c, v, t)),   # selected | drop
+    "/action_report_status": ("action_report_status", lambda c, v, t, on: AR.set_status(c, v, t or "")),   # selected | drop
     "/comment": ("comment", lambda c, v, t, on: C.add(c, v, ask_ai=on, **json.loads(t))),     # v=페이지 키, t={cid,author,body}, on=AI 응답 요청
     "/comment_ai": ("comment_ai", lambda c, v, t, on: C.request_ai(c, v)),                      # v=댓글 id
 }
@@ -56,9 +56,10 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
             if n > 20000: return self._send(413, {"ok": False, "message": "너무 깁니다"})
             d = json.loads(self.rfile.read(n) or b"{}")
-            vid, text, on = str(d["id"]), str(d.get("text", "")), bool(d.get("on", True))
+            raw_text = d.get("text")
+            vid, text, on = str(d["id"]), (None if raw_text is None else str(raw_text)), bool(d.get("on", True))
             if path == "/comment":                  # 댓글 id 는 여기서 한 번만 만든다(inbox 로 개발 서버까지 같은 id)
-                text, on = json.dumps({"cid": uuid.uuid4().hex, "author": str(d.get("author", "")), "body": text}, ensure_ascii=False), bool(d.get("ai", False))
+                text, on = json.dumps({"cid": uuid.uuid4().hex, "author": str(d.get("author", "")), "body": text or ""}, ensure_ascii=False), bool(d.get("ai", False))
         except Exception: return self._send(400, {"ok": False, "message": "요청 형식이 잘못됐습니다"})
         con = D.connect()
         try:

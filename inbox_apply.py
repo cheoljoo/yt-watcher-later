@@ -87,7 +87,7 @@ def fetch(c, rdir, names, dest):
 def apply_event(con, ev):
     t, vid = ev.get("type"), str(ev.get("vid", ""))
     if t == "opinion": return O.save_mine(con, vid, ev.get("text") or "")
-    if t == "action": return O.set_action(con, vid, bool(ev.get("on", True)))
+    if t == "action": return O.set_action(con, vid, bool(ev.get("on", True)), ev.get("text"))
     if t == "star": return O.set_star(con, vid, bool(ev.get("on", True)))
     if t == "check_star": return CS.set_star(con, vid, bool(ev.get("on", True)))
     if t == "action_comment": return O.save_action_comment(con, vid, ev.get("text") or "")

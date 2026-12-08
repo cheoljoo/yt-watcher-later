@@ -31,9 +31,9 @@ STATE = {"none": "📝 적어 둠", "marked": "🎯 직접 해볼 것", "done": 
 
 
 def _state(con, vid):
-    r = con.execute("SELECT on_flag, done, done_at FROM actions WHERE video_id=?", (vid,)).fetchone()
-    if not r or not r["on_flag"]: return "none", ""
-    return ("done", (r["done_at"] or "")[:10]) if r["done"] else ("marked", "")
+    r = con.execute("SELECT on_flag, done, done_at, plan FROM actions WHERE video_id=?", (vid,)).fetchone()
+    if not r or not r["on_flag"]: return "none", "", (r["plan"] or "") if r else ""
+    return ("done", (r["done_at"] or "")[:10], r["plan"] or "") if r["done"] else ("marked", "", r["plan"] or "")
 
 
 def build(con):
@@ -47,13 +47,14 @@ def build(con):
                     ("cat", "🏷️ 분류", LF.counted(x["category"] for x in items)),
                     ("llm", "🤖 작성 AI", LF.counted(x["llm"] for x in items))], date_label="적은 날")
     for x in items:
-        vid = PREFIX + x["key"]; st, when = states[x["key"]]
+        vid = PREFIX + x["key"]; st, when, plan = states[x["key"]]
         on = st != "none"
         log = "".join(f"<li><b>{e(d)}</b> {e(t)}</li>" for d, t in x["log"])
         body += (f"<section class=card id='t-{e(x['key'])}'{LF.item(x['created'], state=st, cat=x['category'], llm=x['llm'])}><h3>{e(x['title'])}</h3>"
                  f"<div class=meta><span class=chip>{e(x['category'])}</span><span class=chip>{STATE[st]}{' ' + e(when) if when else ''}</span> 📅 적은 날 {e(x['created'])} · 고친 날 {e(x['updated'])} · 🤖 {e(x['llm'])}</div>"
                  f"<p><b>{e(x['summary'])}</b></p><details><summary>내용 펼치기</summary>{x['body']}<h4>적은 기록</h4><ul>{log}</ul></details>"
-                 f"<div class=act-row><button type=button class='act-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
+                 f"<div class=act-row><textarea class=act-plan data-vid='{e(vid)}' rows=2 placeholder='무엇을 직접 해볼 것인가? 직접해보기를 누르면 이 내용이 저장됩니다.'>{e(plan)}</textarea>"
+                 f"<button type=button class='act-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
                  f"{'🎯 직접 해볼 것 (표시됨)' if on else '🎯 직접 해보기'}</button> <span class='act-msg meta'></span><a class=meta href='actions.html' style='margin-left:8px'>액션 페이지 ›</a></div>"
                  f"{O.box(con, vid, False, what='이 항목')}</section>")
     R.write_article("todo", "TODO", O.OP_CSS + body + LF.tail() + O.OP_JS, "📝", con, llm="Claude Sonnet 5.5", code=["todo.py", "todo_data.py"])

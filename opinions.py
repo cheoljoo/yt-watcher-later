@@ -55,9 +55,17 @@ def _flag(con, table, vid, on):
     con.commit()
     return True, "직접 해볼 것으로 표시했습니다" if on else "표시를 해제했습니다 (남긴 메모는 그대로 보관됩니다)"
 
-def set_action(con, vid, on):
+def set_action(con, vid, on, plan=None):
     if not (todo.get(vid) or con.execute("SELECT 1 FROM videos WHERE id=?", (vid,)).fetchone()): return False, "알 수 없는 영상입니다"
     if todo.get(vid): todo.sync(con)          # 액션 목록이 제목을 읽는 사본
+    if on and plan is not None:
+        plan = (plan or "").strip()
+        if len(plan) > MAX_LEN: return False, f"{MAX_LEN}자까지 저장할 수 있습니다"
+        con.execute("""INSERT INTO actions(video_id,on_flag,on_at,plan) VALUES(?,1,?,?)
+                       ON CONFLICT(video_id) DO UPDATE SET on_flag=1, on_at=excluded.on_at, plan=excluded.plan""",
+                    (vid, now(), plan))
+        con.commit()
+        return True, "직접 해볼 것으로 표시했습니다 (무엇을 해볼지도 저장됨)" if plan else "직접 해볼 것으로 표시했습니다"
     return _flag(con, "actions", vid, on)
 
 def set_opinion_action(con, vid, on):
@@ -86,7 +94,8 @@ def set_done(con, vid, done, kind="video"):
     return True, "처리완료로 표시했습니다" if done else "처리완료 표시를 해제했습니다"
 
 def _actions_json(con, table):
-    return {r["video_id"]: {"on": bool(r["on_flag"]), "comment": r["comment"] or "", "done": bool(r["done"])} for r in con.execute(f"SELECT * FROM {table}")}
+    has_plan = table == "actions"
+    return {r["video_id"]: {"on": bool(r["on_flag"]), "comment": r["comment"] or "", "done": bool(r["done"]), **({"plan": r["plan"] or ""} if has_plan else {})} for r in con.execute(f"SELECT * FROM {table}")}
 
 def actions_json(con):
     return _actions_json(con, "actions")
@@ -184,9 +193,11 @@ document.querySelectorAll('.op textarea').forEach(function(t){t.addEventListener
 function post(path,body,cb){var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
  fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
   if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}cb(false,'토큰이 맞지 않습니다. 다시 눌러 입력하세요');return}cb(p[1].ok,p[1].message,p[1])}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
+document.querySelectorAll('.act-plan').forEach(function(t){t.addEventListener('input',function(){t.dataset.dirty=1})});
 function paint(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'🎯 직접 해볼 것 (표시됨)':'🎯 직접 해보기'}
-document.querySelectorAll('.act-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.act-msg');m.textContent='저장 중…';
- post('action',{id:b.getAttribute('data-vid'),on:on},function(ok,msg){if(ok)paint(b,on);m.textContent=(ok?'✅ ':'❌ ')+msg})})});
+document.querySelectorAll('.act-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.act-msg'),p=b.parentNode.querySelector('.act-plan');m.textContent='저장 중…';
+ var body={id:b.getAttribute('data-vid'),on:on};if(on&&p)body.text=p.value;
+ post('action',body,function(ok,msg){if(ok){paint(b,on);if(on&&p)delete p.dataset.dirty}m.textContent=(ok?'✅ ':'❌ ')+msg})})});
 function paintO(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'💬 의견 action (표시됨)':'💬 의견 action'}
 document.querySelectorAll('.oa-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.oa-msg');m.textContent='저장 중…';
  post('opinion_action',{id:b.getAttribute('data-vid'),on:on},function(ok,msg){if(ok)paintO(b,on);m.textContent=(ok?'✅ ':'❌ ')+msg})})});
@@ -195,18 +206,22 @@ function paintS(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',
 document.querySelectorAll('.star-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.act-msg');m.textContent='저장 중…';
  post('star',{id:b.getAttribute('data-vid'),on:on},function(ok,msg){if(ok)paintS(b,on);m.textContent=(ok?'✅ ':'❌ ')+msg})})});
 fetch(API+'stars').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.star-btn').forEach(function(b){paintS(b,!!all[b.getAttribute('data-vid')])})}).catch(function(){});
-fetch(API+'actions').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.act-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paint(b,!!(d&&d.on))})}).catch(function(){});
+fetch(API+'actions').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.act-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paint(b,!!(d&&d.on));var p=b.parentNode.querySelector('.act-plan');if(p&&document.activeElement!==p&&!p.dataset.dirty)p.value=(d&&d.plan)||''})}).catch(function(){});
 })();</script>"""
 
-OP_CSS = "<style>.op{margin-top:14px;padding-top:10px;border-top:1px dashed var(--bd)}.op textarea{width:100%;min-height:70px;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit}.oa-row{margin-top:8px}.op .oa-btn{background:transparent;color:inherit;border-color:var(--bd)}.op .oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.oa-btn{font:inherit;margin-top:6px;padding:5px 14px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.op button{margin-top:6px;padding:6px 14px;border-radius:8px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}.op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px}.op-ai{margin-top:8px;border-left:4px solid var(--ac);padding:6px 10px}.act-row{margin-top:12px;padding-top:8px;border-top:1px dashed var(--bd)}.act-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.act-btn.on{background:#e8590c;border-color:#e8590c;color:#fff;font-weight:600}.star-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer;margin-left:6px}.star-btn.on{background:#f5b301;border-color:#f5b301;color:#222;font-weight:600}</style>"
+OP_CSS = "<style>.op{margin-top:14px;padding-top:10px;border-top:1px dashed var(--bd)}.op textarea{width:100%;min-height:70px;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit}.oa-row{margin-top:8px}.op .oa-btn{background:transparent;color:inherit;border-color:var(--bd)}.op .oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.oa-btn{font:inherit;margin-top:6px;padding:5px 14px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.op button{margin-top:6px;padding:6px 14px;border-radius:8px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}.op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px}.op-ai{margin-top:8px;border-left:4px solid var(--ac);padding:6px 10px}.act-row{margin-top:12px;padding-top:8px;border-top:1px dashed var(--bd)}.act-plan{display:block;width:100%;min-height:48px;box-sizing:border-box;font:inherit;padding:7px 9px;margin-bottom:6px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit;resize:vertical}.act-plan::placeholder{color:var(--mu);opacity:.75}.act-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.act-btn.on{background:#e8590c;border-color:#e8590c;color:#fff;font-weight:600}.star-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer;margin-left:6px}.star-btn.on{background:#f5b301;border-color:#f5b301;color:#222;font-weight:600}</style>"
 
 def box(con, vid, extras=True, what="이 영상"):
     """영상 카드 맨 아래: ① 🎯 직접 해보기·⭐ 버튼(extras) ② 나의 의견(AI 의견 전까지는 항상 편집 가능) + 있으면 AI 의견 ③ 💬 의견 action 버튼."""
     row = ""
     if extras:
-        on = bool(_marked(con, "actions", vid))
+        arow = con.execute("SELECT on_flag, plan FROM actions WHERE video_id=?", (vid,)).fetchone()
+        on = bool(arow and arow["on_flag"])
+        plan = (arow["plan"] if arow else "") or ""
         son = bool(_marked(con, "stars", vid))
-        row = (f"<div class=act-row><button type=button class='act-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
+        row = (f"<div class=act-row>"
+               f"<textarea class=act-plan data-vid='{e(vid)}' rows=2 placeholder='무엇을 직접 해볼 것인가? 직접해보기를 누르면 이 내용이 저장됩니다.'>{e(plan)}</textarea>"
+               f"<button type=button class='act-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
                f"{'🎯 직접 해볼 것 (표시됨)' if on else '🎯 직접 해보기'}</button>"
                f"<button type=button class='star-btn{' on' if son else ''}' data-vid='{e(vid)}' aria-pressed={'true' if son else 'false'}>"
                f"{'⭐ 인상 깊은 영상 (별표됨)' if son else '☆ 인상 깊은 영상'}</button> <span class='act-msg meta'></span>"

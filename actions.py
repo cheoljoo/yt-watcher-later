@@ -14,7 +14,7 @@ CSS = """<style>
 .ac button.ac-save{background:var(--ac);border-color:var(--ac);color:#fff}
 .ac button.ac-mark.on{background:#e8590c;border-color:#e8590c;color:#fff}.k-opinion button.ac-mark.on{background:#7048e8;border-color:#7048e8}
 .ac button.ac-done.on{background:#1a8a4a;border-color:#1a8a4a;color:#fff;font-weight:600}
-.ac .op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px;margin:6px 0}.ac .op-ai{white-space:pre-wrap;border-left:4px solid var(--ac);padding:6px 10px;margin:6px 0}
+.ac .op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px;margin:6px 0}.ac .op-ai{white-space:pre-wrap;border-left:4px solid var(--ac);padding:6px 10px;margin:6px 0}.ac .ac-plan{background:var(--chip);border-left:4px solid #e8590c;border-radius:8px;padding:8px 10px;margin:8px 0}
 .rpb{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:0 9px;margin-right:6px;color:#fff;background:#1971c2}.ar-row{margin-top:6px}.ac button.ar-btn{border-color:#1971c2;color:#1971c2}.ac button.ar-btn.on{background:#1971c2;color:#fff}.ac button[hidden]{display:none}
 </style>"""
 
@@ -64,8 +64,13 @@ items.forEach(function(x){var b=x.querySelector('.ar-btn');if(!b)return;b.onclic
 fetch(API+'action_reports').then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;Object.keys(all).forEach(function(v){paintR(v,all[v].state,all[v].path)});apply()}).catch(function(){});
 [fT,fK,fD,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
 // 페이지가 낡았을 수 있으니 서버의 최신 상태를 받아 맞춘다
+function syncPlan(x,plan){var box=x.querySelector('.ac-plan'),p=(plan||'').trim();
+ if(!p){if(box)box.remove();return}
+ if(!box){box=document.createElement('div');box.className='ac-plan';var b=document.createElement('b');b.textContent='🎯 무엇을 직접 해볼 것인가';
+  var d=document.createElement('div');d.style.whiteSpace='pre-wrap';box.appendChild(b);box.appendChild(d);x.insertBefore(box,x.querySelector('textarea'))}
+ box.querySelector('div').textContent=p}
 ['video','opinion'].forEach(function(k){fetch(API+(k==='opinion'?'opinion_actions':'actions')).then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;
- items.forEach(function(x){var d=x.dataset.k===k&&all[x.getAttribute('data-vid')];if(!d)return;paintMark(x,d.on);paintDone(x,d.done);var ta=x.querySelector('textarea');if(!ta.dataset.dirty){ta.value=d.comment;ta.dataset.saved=d.comment}});apply()}).catch(function(){})});
+ items.forEach(function(x){var d=x.dataset.k===k&&all[x.getAttribute('data-vid')];if(!d)return;paintMark(x,d.on);paintDone(x,d.done);if(k==='video')syncPlan(x,d.plan);var ta=x.querySelector('textarea');if(!ta.dataset.dirty){ta.value=d.comment;ta.dataset.saved=d.comment}});apply()}).catch(function(){})});
 })();</script>"""
 
 def rows(con):
@@ -96,7 +101,10 @@ def _item(r, rep=None):
         content = (f"<div class=op-my><b>💬 나의 의견</b><br>{e(r['my_opinion'])}</div>"
                    + (f"<div class=op-ai><b>🤖 AI 의견</b> <span class=meta>({e(r['ai_llm'] or '-')})</span><br>{e(r['ai_reply'])}</div>" if r["ai_reply"]
                       else "<div class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</div>"))
-    else: content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
+    else:
+        content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
+        plan = (r.get("plan") or "").strip()
+        if plan: content += f"<div class=ac-plan><b>🎯 무엇을 직접 해볼 것인가</b><div style='white-space:pre-wrap'>{e(plan)}</div></div>"
     return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-rp={'yes' if st == 'done' else 'wait' if st == 'wait' else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
             f"<span class=ty>{'💬 나의 의견' if op else '📝 TODO' if vid.startswith('todo:') else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
             f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
