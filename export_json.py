@@ -20,7 +20,7 @@ def export(con, out="reports/watchlater.json", with_transcript=False):
         v["people"] = q("SELECT name, role FROM people WHERE video_id=?")
         v["links"] = q("SELECT url, kind, context FROM links WHERE video_id=?")
         v["tags"] = {"category": v.get("category"), "subtag": v.get("subtag"), "extra": v.get("extra_tags")}
-        v["checks"] = q("SELECT id, kind, target, what_to_check, expectation, check_date, status, checked_at, result, opinion, reason FROM checks WHERE video_id=? ORDER BY check_date")
+        v["checks"] = q("SELECT id, kind, target, what_to_check, expectation, check_date, status, checked_at, result, opinion, reason, llm FROM checks WHERE video_id=? ORDER BY check_date")
         videos.append({k: val for k, val in v.items() if val not in (None, "", [])})
     doc = {"generated_at": D.now(), "video_count": len(videos), "videos": videos}
     p = pathlib.Path(out); p.parent.mkdir(exist_ok=True)

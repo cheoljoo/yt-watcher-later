@@ -107,8 +107,8 @@ def apply_fill(con, results):
 def apply(con, results):
     n = 0
     for r in results:
-        con.execute("UPDATE checks SET status=?, checked_at=?, result=?, since_upload=?, opinion=?, reason=? WHERE id=? AND status='pending'",
-                    (r["status"], D.today(), r["result"], r["since_upload"], r["opinion"], "[자동] " + r["reason"], r["id"])); n += 1
+        con.execute("UPDATE checks SET status=?, checked_at=?, result=?, since_upload=?, opinion=?, reason=?, llm=? WHERE id=? AND status='pending'",
+                    (r["status"], D.today(), r["result"], r["since_upload"], r["opinion"], "[자동] " + r["reason"], D.llm_tag(), r["id"])); n += 1
     con.commit()
     return n
 

@@ -193,6 +193,14 @@ PSNCS_PORT=22443
 | `.claude/skills/yt-daily/` | 스킬 정의. `work.py next` 로 작업을 받아 JSON 을 만들어 제출하는 반복 절차 |
 | `config.toml` | 재생목록 URL, 언어, 모델 등 설정 |
 
+### 웹 입력 로그인 (auth.py)
+- 입력(의견·액션·별표·형광펜·댓글 등)은 **이메일 + 비밀번호 로그인**이 있어야 저장된다. 계정이 없으면 로그인 창의 '계정 만들기'로 만든다. 한 번 로그인하면 쿠키 `ytwl_session`(만료 없음, 요청마다 수명 연장)으로 계속 쓴다. 화면 왼쪽 아래의 작은 칩으로 로그인·로그아웃.
+- 예전 공유 토큰(`X-Token`)은 꺼져 있다(`YTWL_LEGACY_TOKEN=1` 일 때만 다시 켜짐). 서비스 서버 재시작 필요(`systemctl --user restart yt-opinion`).
+- DB 표: `accounts`(가입 때 IP·브라우저·언어·시간대·화면 등), `sessions`(쿠키 sha256), `login_log`(가입·비밀번호 로그인·**쿠키 로그인**·실패·로그아웃을 모두 쌓음), `input_log`(어느 계정이 어떤 입력을 했는가), `page_comments.author_id`, `text_markers.account_id`.
+- **Google 로그인**: `~/.config/yt-watcher-later/env`(또는 `.env`)에 `GOOGLE_CLIENT_ID=<OAuth 웹 클라이언트 ID>` 를 적으면 로그인 창에 Google 버튼이 나온다(없으면 숨김). 서버가 Google tokeninfo 로 ID 토큰을 확인(서비스 서버가 인터넷에 나갈 수 있어야 함)하고 그 이메일로 로그인·가입시킨다(`accounts.provider='google'`). **Google 은 http 주소를 승인된 JavaScript 원본으로 받지 않으므로 사이트가 https 여야 한다.** 로그인하지 않은 첫 방문에는 로그인 창이 자동으로 뜬다(닫으면 그 탭에서는 다시 안 뜸).
+- 서비스 서버의 가입·로그인·입력 기록은 inbox 이벤트(`signup`·`login`, 입력 이벤트의 `user`·`meta`)로 개발 서버 DB 에 반영된다. 비밀번호 해시(scrypt)가 DB 백업에 들어가므로 백업 저장소는 비공개로 둔다.
+
+
 ## 요구 사항
 
 - Linux, [uv](https://docs.astral.sh/uv/), Python 3.13

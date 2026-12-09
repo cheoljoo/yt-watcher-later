@@ -106,7 +106,12 @@ PAGE = "daynews.html"       # 날짜별로 모은 목록
 def build(con, days=(), runs_table="", n_runs=0):
     """모아 보는 페이지(reports/daynews.html): 사건 하나가 한 칸. 지역·분류·기간·작성 AI 로 거른다. days=처리 리포트 이름 목록(그날 리포트 링크용).
     아래에는 전체 처리 리포트 표(runs_table, 홈에는 최근 몇 개만 있다)를 붙인다."""
-    import report as R, listfilter as LF
+    import auth as AUTH, report as R, listfilter as LF
+    dwho = {}
+    for m in con.execute("SELECT m.item_key, a.email FROM text_markers m JOIN accounts a ON a.id=m.account_id WHERE m.item_key LIKE 'daynews:%'"):
+        parts = str(m[0]).split(":")
+        if len(parts) >= 3: dwho.setdefault((parts[1], parts[2]), set()).add(m[1])
+        else: dwho.setdefault((parts[1], ""), set()).add(m[1])
     label = dict(REGIONS); order = {k: i for i, (k, _) in enumerate(REGIONS)}
     rows = sorted(con.execute("SELECT * FROM day_events").fetchall(), key=lambda r: order.get(r["region"], 9))
     rows.sort(key=lambda r: r["date"], reverse=True)                    # 최신 날짜 먼저, 같은 날은 한국 → 해외
@@ -120,14 +125,17 @@ def build(con, days=(), runs_table="", n_runs=0):
         (R.OUT / PAGE).write_text(R.page("큰 경제 사건", body + "<p class=meta>아직 모은 사건이 없습니다.</p>" + runs, "📰"), encoding="utf-8"); return
     body += LF.bar([("region", "🌏 지역", [(k, v) for k, v in REGIONS]),
                     ("cat", "🏷️ 분류", [(c, c) for c, _ in LF.counted(r["category"] or "기타경제" for r in rows)]),
-                    ("llm", "🤖 작성 AI", LF.counted(r["llm"] or "-" for r in rows))], date_label="사건 날짜")
+                    ("llm", "🤖 작성 AI", LF.counted(r["llm"] or "-" for r in rows)),
+                    ("who", "👤 Who", AUTH.who_options(con, [w for ws in dwho.values() for w in ws]))], date_label="사건 날짜")
     items = ""
     for r in rows:
         wd = "월화수목금토일"[datetime.date.fromisoformat(r["date"]).weekday()]
         src = _link(r, e(r["source"] or "원문") + " ›") if r["url"] else e(r["source"] or "") + " (기사 링크 없음)"
         rep = f" · <a href='{e(page_of[r['date']])}.html'>그날 처리 리포트 ›</a>" if r["date"] in page_of else ""
-        items += (f"<section class=card{LF.item(r['date'], region=r['region'], cat=r['category'] or '기타경제', llm=r['llm'] or '-')}>"
+        ws = sorted(dwho.get((r["date"], r["region"]), set()) | dwho.get((r["date"], ""), set()))
+        items += (f"<section class=card id='dn-{e(r['date'])}-{e(r['region'])}' data-hl-item='daynews:{e(r['date'])}:{e(r['region'])}' data-hl-title='큰 경제 사건({e(r['date'])} {e(label.get(r['region'], r['region']))}): {e(r['title'])}' data-hl-url='daynews.html#dn-{e(r['date'])}-{e(r['region'])}'{LF.item(r['date'], region=r['region'], cat=r['category'] or '기타경제', llm=r['llm'] or '-', who=ws)}>"
                   f"<div class=meta>📅 {e(r['date'])} ({wd}) · <b>{label.get(r['region'], e(r['region']))}</b> <span class=chip>{e(r['category'] or '기타경제')}</span></div>"
                   f"<h3>{e(r['title'])}</h3><p>{e(r['detail'])}</p><div class=meta>{src} · 🤖 {e(r['llm'] or '-')}{rep}</div></section>")
-    body += f"<div>{items}</div>" + LF.tail() + runs
+    import markers
+    body += f"<div>{items}</div>" + LF.tail() + runs + markers.assets("daynews")
     (R.OUT / PAGE).write_text(R.page("큰 경제 사건", body, "📰"), encoding="utf-8")

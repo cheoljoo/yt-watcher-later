@@ -11,7 +11,7 @@ import db as D
 DIR = pathlib.Path(os.environ.get("YT_INBOX_DIR", pathlib.Path(__file__).resolve().parent / "data" / "inbox"))
 CUR = DIR / "current.jsonl"
 NAME = re.compile(r"^inbox-[0-9T:-]+-[0-9a-f]+\.jsonl$")
-TYPES = ("opinion", "action", "action_comment", "action_done", "opinion_action", "opinion_action_comment", "opinion_action_done", "star", "check_star", "comment", "comment_ai", "action_report", "action_report_status", "marker", "marker_delete")
+TYPES = ("opinion", "action", "action_comment", "action_done", "opinion_action", "opinion_action_comment", "opinion_action_done", "star", "check_star", "comment", "comment_ai", "action_report", "action_report_status", "marker", "marker_delete", "signup", "login")
 
 
 class _Lock:
@@ -21,9 +21,9 @@ class _Lock:
     def __exit__(self, *a): fcntl.flock(self.f, fcntl.LOCK_UN); self.f.close()
 
 
-def append(type_, vid, text=None, on=None):
-    """이벤트 한 줄을 파일 끝에 쌓는다(즉시 디스크에 반영). 반환: 이벤트 id."""
-    ev = {"id": uuid.uuid4().hex, "ts": D.now(), "type": type_, "vid": vid, "text": text, "on": on, "host": socket.gethostname()}
+def append(type_, vid, text=None, on=None, ev_id=None, ts=None, extra=None):
+    """이벤트 한 줄을 파일 끝에 쌓는다(즉시 디스크에 반영). 반환: 이벤트 id. extra 는 user(입력한 계정)·meta(접속 정보) 같은 덧붙임."""
+    ev = {"id": ev_id or uuid.uuid4().hex, "ts": ts or D.now(), "type": type_, "vid": vid, "text": text, "on": on, "host": socket.gethostname(), **(extra or {})}
     with _Lock():
         with open(CUR, "a", encoding="utf-8") as f:
             f.write(json.dumps(ev, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\u0085") + "\n"); f.flush(); os.fsync(f.fileno())

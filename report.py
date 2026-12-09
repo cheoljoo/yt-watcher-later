@@ -137,7 +137,7 @@ def checks_table(rows, with_video=False, page_url=""):
     h = "<table class=num><tr><th>📅 확인일<th>🎯 대상<th>🔎 확인할 것 / 영상의 예상<th>상태·결과</tr>"
     for c in rows:
         res = f"<span class=st-{c['status']}>{ST_ICON.get(c['status'], '')} {e(c['status'])}</span>"
-        if c["checked_at"]: res += f" ({e(c['checked_at'])})<br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> {e(c['reason'] or '')}"
+        if c["checked_at"]: res += f" ({e(c['checked_at'])} · 🤖 {e(c['llm'] or '-')})<br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> {e(c['reason'] or '')}"
         vid = f"<br>{nosc(c['video_id'])}<span class=meta>{e((c['title'] or '')[:40])}</span>" if with_video else ""
         tr_at = f" id='ck-{c['id']}' data-hl-item='check:{c['id']}' data-hl-title='확인 항목: {e(c['target'])}' data-hl-url='{e(page_url)}#ck-{c['id']}'" if with_video else ""
         h += f"<tr{tr_at}><td>{e(c['check_date'])}{checkstar.button(c['id'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}{vid}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>🟢 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{res}</tr>"

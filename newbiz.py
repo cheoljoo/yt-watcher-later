@@ -97,8 +97,15 @@ def build():
     mods = sorted((importlib.import_module(m) for m in ARTICLES), key=lambda m: m.META["date"], reverse=True)
     nav = "<a href='index.html'>🏠 홈</a>"
     cards = ""
-    import listfilter as LF
-    attr = lambda x: LF.item(x["date"], x["slug"], tag=x["tags"], llm=x["llm"])
+    import auth as AUTH, db as D, listfilter as LF
+    con = D.connect()
+    try:
+        cwho = {}
+        for r in con.execute("SELECT c.page, a.email FROM page_comments c JOIN accounts a ON a.id=c.author_id WHERE c.page LIKE 'newbiz_%'"):
+            cwho.setdefault(r[0], set()).add(r[1])
+        who_opts = AUTH.who_options(con, [w for ws in cwho.values() for w in ws])
+    finally: con.close()
+    attr = lambda x: LF.item(x["date"], x["slug"], tag=x["tags"], llm=x["llm"], who=sorted(cwho.get(f"newbiz_{x['slug']}", ())))
     for m in mods:
         meta, url = m.META, f"newbiz_{m.META['slug']}.html"
         cards += (f"<section class=card{attr(meta)}><h3><a href='{url}'>{e(meta['title'])}</a></h3><div class=meta>{e(meta['date'])} 조사 · 🤖 {e(meta['llm'])} · {''.join(f'<span class=chip>{e(t)}</span>' for t in meta['tags'])}</div>"
@@ -106,7 +113,7 @@ def build():
         page = f"<div class=nb><p class=meta><a href='newbiz.html'>💡 New Business 목록</a> · {nav}</p>{m.body()}</div>"
         R.write_article(url.removesuffix(".html"), meta["title"], CSS + page, "💡", llm=meta["llm"], code=[f"{m.__name__}.py", *meta["code"], "newbiz.py", "chartlegend.py"])
     table = "".join(f"<tr{attr(m.META)}><td><a href='newbiz_{m.META['slug']}.html'>{e(m.META['title'])}</a></td><td>{e(m.META['verdict'])}</td><td>{e(m.META['date'])}</td><td>{e(m.META['llm'])}</td></tr>" for m in mods)
-    filt = LF.bar([("tag", "🏷️ 주제", LF.counted(t for m in mods for t in m.META["tags"])), ("llm", "🤖 작성 AI", LF.counted(m.META["llm"] for m in mods))], date_label="조사 기간")
+    filt = LF.bar([("tag", "🏷️ 주제", LF.counted(t for m in mods for t in m.META["tags"])), ("llm", "🤖 작성 AI", LF.counted(m.META["llm"] for m in mods)), ("who", "👤 Who", who_opts)], date_label="조사 기간")
     body = (f"<div class=nb><h1>💡 New Business</h1><p class=meta>사업 아이템 조사 모음 · {len(mods)}건 · {nav}</p>{filt}"
             f"<div class=wide><table><tr><th>아이템</th><th>한 줄 판단</th><th>조사일</th><th>작성 AI</th></tr>{table}</table></div>{cards}{LF.tail()}</div>")
     (R.OUT / "newbiz.html").write_text(R.page("New Business", CSS + body, "💡"), encoding="utf-8")

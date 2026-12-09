@@ -17,7 +17,7 @@
 ② scp 로 닫힌 파일을 가져온다. ③ 이벤트 id 로 중복을 걸러 시각순(같은 초는 쌓인 순서)으로 opinions.py 의 저장 함수로 DB 에 반영한다(그래서 'AI 의견이 달린 항목은 수정 불가' 규칙이 그대로 적용되고, 거부된 것은 표 inbox_applied 에 사유가 남는다).
 ④ DB commit 이 끝난 뒤에만 ssh `inbox.py ack 이름…` 으로 서비스 서버의 그 파일을 지운다. 중간에 끊겨도 다음 실행이 같은 파일을 다시 받아 중복 없이 이어 반영한다."""
 import json, pathlib, re, shlex, shutil, subprocess, sys, tempfile
-import db as D, marketdata as M, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK
+import auth as AU, db as D, marketdata as M, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK
 
 NAME = re.compile(r"^inbox-[0-9T:-]+-[0-9a-f]+\.jsonl$")
 
@@ -101,6 +101,8 @@ def apply_event(con, ev):
     if t == "comment_ai": return C.request_ai(con, vid)
     if t == "marker": return MK.save(con, vid, ev.get("text") or "{}")
     if t == "marker_delete": return MK.delete(con, vid)
+    if t == "signup": return AU.apply_signup(con, json.loads(ev.get("text") or "{}"))
+    if t == "login": return AU.apply_login(con, json.loads(ev.get("text") or "{}"))
     return False, f"알 수 없는 종류 {t}"
 
 
@@ -111,8 +113,9 @@ def apply_files(con, files):
     for ev in evs:
         if con.execute("SELECT 1 FROM inbox_applied WHERE id=?", (ev["id"],)).fetchone(): dup += 1; continue
         try:
-            with O.at(ev.get("ts")): ok, msg = apply_event(con, ev)           # 표시일·처리완료일은 반영한 때가 아니라 누른 때
+            with O.at(ev.get("ts")), AU.who(ev.get("user")): ok, msg = apply_event(con, ev)           # 표시일·처리완료일·입력자(who)는 누른 때·누른 사람 기준
         except Exception as ex: ok, msg = False, f"오류 {ex}"[:200]
+        if ok and ev.get("user"): AU.log_input(con, ev["id"], ev.get("ts"), ev["user"], ev.get("meta") or {}, ev.get("type"), ev.get("vid"))      # 누가 입력했는지
         con.execute("INSERT INTO inbox_applied(id,ts,type,vid,ok,msg,applied_at) VALUES(?,?,?,?,?,?,?)", (ev["id"], ev.get("ts"), ev.get("type"), ev.get("vid"), int(bool(ok)), msg, D.now()))
         ok_n += bool(ok); bad_n += not ok
     con.commit()

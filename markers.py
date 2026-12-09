@@ -6,6 +6,7 @@
 - reports/markers.html 에서 모든 형광펜을 색·종류·기간·페이지당 개수·검색어로 걸러 모아 본다."""
 import json, re
 from html import escape as e
+import auth as AUTH
 import db as D
 import opinions as OPN
 
@@ -39,7 +40,7 @@ def kind_of(item_key):
 
 
 def all_json(con):
-    return [dict(r) for r in con.execute("SELECT * FROM text_markers ORDER BY created_at DESC, rowid DESC")]
+    return [dict(r) for r in con.execute("SELECT m.*, a.email AS who FROM text_markers m LEFT JOIN accounts a ON a.id=m.account_id ORDER BY m.created_at DESC, m.rowid DESC")]
 
 
 def save(con, item_key, payload_json):
@@ -53,9 +54,10 @@ def save(con, item_key, payload_json):
     if not re.fullmatch(r"[0-9a-f]{32}", mid): return False, "형광펜 번호가 잘못됐습니다"
     if color not in COLORS: return False, "지원하지 않는 형광펜 색입니다"
     now = OPN.now()
+    uid = str(d.get("uid") or "") or AUTH.current_uid()
     cur = con.execute("SELECT id FROM text_markers WHERE id=?", (mid,)).fetchone()
     if cur:
-        con.execute("UPDATE text_markers SET color=?, updated_at=? WHERE id=?", (color, now, mid))
+        con.execute("UPDATE text_markers SET color=?, updated_at=?, account_id=COALESCE(?, account_id) WHERE id=?", (color, now, uid, mid))
         con.commit()
         return True, "형광펜 색을 바꿨습니다"
     item_key = str(item_key or "").strip()
@@ -74,9 +76,9 @@ def save(con, item_key, payload_json):
     except (TypeError, ValueError):
         s_off, e_off = 0, len(quote)
     con.execute(
-        """INSERT INTO text_markers(id,page,item_key,item_title,item_url,color,quote,prefix,suffix,start_off,end_off,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (mid, page, item_key, title, url, color, quote, prefix, suffix, s_off, e_off, now, now))
+        """INSERT INTO text_markers(id,page,item_key,item_title,item_url,color,quote,prefix,suffix,start_off,end_off,created_at,updated_at,account_id)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (mid, page, item_key, title, url, color, quote, prefix, suffix, s_off, e_off, now, now, uid))
     con.commit()
     return True, "형광펜을 저장했습니다"
 
@@ -106,6 +108,8 @@ def _mark_css():
         ".hl-del{border-color:#e03131;color:#e03131}"
         ".hl-toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:96;display:none;"
         "padding:6px 14px;border-radius:99px;background:var(--fg);color:var(--bg);font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.25)}"
+        ".hl-tip{position:fixed;z-index:97;pointer-events:none;display:none;padding:3px 9px;border-radius:8px;"
+        "background:#1e1e24;color:#fff;font-size:12px;box-shadow:0 3px 10px rgba(0,0,0,.28);white-space:nowrap}"
         "</style>"
     )
 
@@ -117,25 +121,22 @@ def assets(page_key):
         for k, v in COLORS.items()
     )
     return (
-        _mark_css()
+        AUTH.JS + _mark_css()
         + f"<div id=hl-pop class=hl-pop role=dialog aria-label='형광펜 색 선택' onmousedown='event.preventDefault()' ontouchstart='event.stopPropagation()'>"
         + swatches
         + "<button type=button class=hl-del hidden>지우기</button>"
         + "<button type=button class=hl-cls title='닫기' aria-label='닫기'>✕</button></div>"
         + "<div id=hl-toast class=hl-toast></div>"
+        + "<div id=hl-tip class=hl-tip></div>"
         + f"<script>(function(){{var PAGE={json.dumps(str(page_key))};"
         + r"""
-var API='api/',TK='ytwl_token',SKIP='script,style,svg,textarea,input,button,select,.op,.act-row,.oa-row,.hl-pop,.ck-star,.ck-msg';
-var pop=document.getElementById('hl-pop'),delBtn=pop.querySelector('.hl-del'),clsBtn=pop.querySelector('.hl-cls'),toast=document.getElementById('hl-toast');
+var API=location.pathname.indexOf('/action_reports/')>=0?'../api/':'api/',SKIP='script,style,svg,textarea,input,button,select,.op,.act-row,.oa-row,.hl-pop,.ck-star,.ck-msg';
+var pop=document.getElementById('hl-pop'),delBtn=pop.querySelector('.hl-del'),clsBtn=pop.querySelector('.hl-cls'),toast=document.getElementById('hl-toast'),tip=document.getElementById('hl-tip');
 var pending=null,editing=null,toastTm=null;
-function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
 function note(msg){toast.textContent=msg;toast.style.display='block';clearTimeout(toastTm);toastTm=setTimeout(function(){toast.style.display='none'},2200)}
 function post(path,body,cb){
-  var t=tok();
-  if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
-  fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)})
-   .then(function(r){return r.json().then(function(j){return[r.status,j]})})
-   .then(function(p){if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}cb(false,'토큰이 맞지 않습니다');return}cb(p[1].ok,p[1].message,p[1])})
+  ytwlFetch(API+path,body)
+   .then(function(p){if(p[0]==401){cb(false,'로그인이 필요합니다');return}cb(p[1].ok,p[1].message,p[1])})
    .catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')});
 }
 function elOf(n){return n?(n.nodeType===3?n.parentElement:n):null}
@@ -174,21 +175,30 @@ function paintMark(root,m){
     var midNode=it.node;
     if(hi<midNode.nodeValue.length)midNode.splitText(hi);
     if(lo>0)midNode=midNode.splitText(lo);
-    var mk=document.createElement('mark');mk.className='hl-m hl-'+m.color;mk.dataset.hlId=m.id;mk.dataset.hlColor=m.color;
+    var mk=document.createElement('mark');mk.className='hl-m hl-'+m.color;mk.dataset.hlId=m.id;mk.dataset.hlColor=m.color;mk.dataset.who=m.who||'';
+    mk.title=(m.who?'🖍️ '+m.who+' · ':'')+'누르면 색 바꾸기 / 지우기';
     midNode.parentNode.replaceChild(mk,midNode);mk.appendChild(midNode);
   }
   return true;
 }
 function unwrapMark(mid){
+  tip.style.display='none';
   document.querySelectorAll('mark.hl-m[data-hl-id="'+mid+'"]').forEach(function(mk){
     var p=mk.parentNode;while(mk.firstChild)p.insertBefore(mk.firstChild,mk);p.removeChild(mk);p.normalize();
   });
 }
-function recolorMark(mid,color){
+function recolorMark(mid,color,who){
   document.querySelectorAll('mark.hl-m[data-hl-id="'+mid+'"]').forEach(function(mk){
     mk.className='hl-m hl-'+color;mk.dataset.hlColor=color;
+    if(who){mk.dataset.who=who;mk.title='🖍️ '+who+' · 누르면 색 바꾸기 / 지우기'}
   });
 }
+function showTip(ev,who){tip.textContent='🖍️ '+(who||'작성자 미상');tip.style.display='block';
+  tip.style.left=Math.min(window.innerWidth-(tip.offsetWidth||140)-8,ev.clientX+10)+'px';
+  tip.style.top=Math.max(8,ev.clientY-32)+'px'}
+document.addEventListener('mouseover',function(ev){var mk=ev.target.closest&&ev.target.closest('mark.hl-m');if(mk)showTip(ev,mk.dataset.who)});
+document.addEventListener('mousemove',function(ev){if(tip.style.display==='block'){var mk=ev.target.closest&&ev.target.closest('mark.hl-m');showTip(ev,mk?mk.dataset.who:tip.textContent.replace(/^🖍️ /,''))}});
+document.addEventListener('mouseout',function(ev){if(ev.target.closest&&ev.target.closest('mark.hl-m'))tip.style.display='none'});
 function showPop(rect,editMid,curColor){
   editing=editMid||null;
   delBtn.hidden=!editing;
@@ -246,8 +256,8 @@ pop.querySelectorAll('.hl-sw').forEach(function(btn){
     var c=btn.dataset.c;
     if(editing){
       var mid=editing;
-      post('marker',{id:'',text:JSON.stringify({mid:mid,color:c})},function(ok,msg){
-        if(ok){recolorMark(mid,c);note('✅ '+msg);hidePop()}else note('❌ '+msg);
+      post('marker',{id:'',text:JSON.stringify({mid:mid,color:c})},function(ok,msg,res){
+        if(ok){recolorMark(mid,c,res&&res.who);note('✅ '+msg);hidePop()}else note('❌ '+msg);
       });
       return;
     }
@@ -258,7 +268,7 @@ pop.querySelectorAll('.hl-sw').forEach(function(btn){
     post('marker',{id:snap.item_key,text:JSON.stringify(payload)},function(ok,msg,res){
       if(ok){
         var mid=(res&&res.id)||'';
-        if(mid)paintMark(snap.itemEl,{id:mid,color:c,quote:snap.quote,prefix:snap.prefix,suffix:snap.suffix,start_off:snap.start_off,end_off:snap.end_off});
+        if(mid)paintMark(snap.itemEl,{id:mid,color:c,who:(res&&res.who)||'',quote:snap.quote,prefix:snap.prefix,suffix:snap.suffix,start_off:snap.start_off,end_off:snap.end_off});
         try{window.getSelection().removeAllRanges()}catch(x){}
         note('✅ '+msg);hidePop();
       }else note('❌ '+msg);
@@ -309,9 +319,11 @@ def _card_html(r):
         for k, v in COLORS.items()
     )
     link = f"<a href='{e(url)}'>원래 위치 보기 ›</a>" if url else ""
+    who = r.get("who") or ""
+    who_html = f"<span class=chip>👤 {e(who)}</span>" if who else ""
     return (
-        f"<section class='card mk-card' hidden data-id='{e(r['id'])}' data-c='{color}' data-k='{kind}' data-d='{e((r['created_at'] or '')[:10])}' style='border-left:5px solid {border}'>"
-        f"<div class=mk-head><span class='chip mk-badge'>{e(cname)}</span><span class=chip>{e(klabel)}</span>"
+        f"<section class='card mk-card' hidden data-id='{e(r['id'])}' data-c='{color}' data-k='{kind}' data-w='{e(who)}' data-d='{e((r['created_at'] or '')[:10])}' style='border-left:5px solid {border}'>"
+        f"<div class=mk-head><span class='chip mk-badge'>{e(cname)}</span><span class=chip>{e(klabel)}</span>{who_html}"
         f"<b><span class=no></span>{e(title)}</b> <span class=meta>· {e(when)}</span></div>"
         f"<blockquote class=mk-quote>{pre}<mark class='hl-m hl-{color}'>{e(r['quote'])}</mark>{suf}</blockquote>"
         f"<div class=mk-foot><span class=mk-sws>{sws}</span>"
@@ -332,6 +344,9 @@ def build(con):
     recent_opts = "<option value=all>모두</option>" + "".join(
         f"<option value={d}>{t}</option>" for d, t in ((7, "최근 1주일"), (30, "최근 1개월"), (90, "최근 3개월"), (365, "최근 1년"))
     )
+    who_opts = "<option value=all>모두</option>" + "".join(
+        f"<option value='{e(v)}'>{e(lbl)}</option>" for v, lbl in AUTH.who_options(con, [r.get("who") for r in rows])
+    )
     per_opts = "".join(f"<option value={n}{' selected' if n == 20 else ''}>{n}개</option>" for n in (10, 20, 50, 100)) + "<option value=99999>모두</option>"
     items = "".join(_card_html(r) for r in rows)
     css = (
@@ -349,26 +364,29 @@ def build(con):
         "<a href='index.html'>🏠 홈</a> · 글 안에서 드래그하면 색을 고를 수 있고, 칠한 글이나 여기서 색 변경·삭제를 할 수 있습니다</p>"
         f"<div class=bar><label>🎨 형광펜 색 <select id=f-color>{color_opts}</select></label>"
         f"<label>📂 종류 <select id=f-kind>{kind_opts}</select></label>"
+        f"<label>👤 Who <select id=f-who>{who_opts}</select></label>"
         f"<label>📅 기간 <select id=f-recent>{recent_opts}</select></label>"
         f"<label>📄 한 페이지 <select id=f-per>{per_opts}</select></label>"
         f"<label>🔎 찾기 <input id=f-q type=search placeholder='단어·제목 검색'></label></div>"
         f"<p class=meta id=mk-info></p><div class=pager id=pg-top></div>"
-        f"<div id=mk-list>{items}</div><div class=pager id=pg-bot></div>"
+        f"<div id=mk-list>{items}</div><div class=pager id=pg-bot></div><div id=hl-tip class=hl-tip></div>"
     )
     meta_js = json.dumps({
         "colors": {k: {"name": v[0], "bg": v[1], "border": v[3]} for k, v in COLORS.items()},
         "kinds": KIND_MAP,
     }, ensure_ascii=False)
     js = f"<script>(function(){{var META={meta_js};" + r"""
-var API='api/',TK='ytwl_token',box=document.getElementById('mk-list'),tot=document.getElementById('mk-tot');
-var fC=document.getElementById('f-color'),fK=document.getElementById('f-kind'),fR=document.getElementById('f-recent'),fP=document.getElementById('f-per'),fQ=document.getElementById('f-q');
-var info=document.getElementById('mk-info'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[],allRows=[];
-function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
+var API='api/',box=document.getElementById('mk-list'),tot=document.getElementById('mk-tot');
+var fC=document.getElementById('f-color'),fK=document.getElementById('f-kind'),fW=document.getElementById('f-who'),fR=document.getElementById('f-recent'),fP=document.getElementById('f-per'),fQ=document.getElementById('f-q');
+var info=document.getElementById('mk-info'),tip=document.getElementById('hl-tip'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[],allRows=[];
+function showTip(ev,who){if(!tip)return;tip.textContent='🖍️ '+(who||'작성자 미상');tip.style.display='block';
+  tip.style.left=Math.min(window.innerWidth-(tip.offsetWidth||140)-8,ev.clientX+10)+'px';tip.style.top=Math.max(8,ev.clientY-32)+'px'}
+document.addEventListener('mouseover',function(ev){var mk=ev.target.closest&&ev.target.closest('mark.hl-m');if(mk)showTip(ev,mk.dataset.who)});
+document.addEventListener('mousemove',function(ev){if(tip&&tip.style.display==='block'){var mk=ev.target.closest&&ev.target.closest('mark.hl-m');showTip(ev,mk?mk.dataset.who:tip.textContent.replace(/^🖍️ /,''))}});
+document.addEventListener('mouseout',function(ev){if(tip&&ev.target.closest&&ev.target.closest('mark.hl-m'))tip.style.display='none'});
 function post(path,body,cb){
-  var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
-  fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)})
-   .then(function(r){return r.json().then(function(j){return[r.status,j]})})
-   .then(function(p){if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}cb(false,'토큰이 맞지 않습니다');return}cb(p[1].ok,p[1].message)})
+  ytwlFetch(API+path,body)
+   .then(function(p){if(p[0]==401){cb(false,'로그인이 필요합니다');return}cb(p[1].ok,p[1].message)})
    .catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')});
 }
 function kindOf(k){var p=String(k||'').split(':')[0];return META.kinds[p]?p:'other'}
@@ -376,14 +394,14 @@ function cutoff(days){var d=new Date();d.setDate(d.getDate()-days);return d.toIS
 function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n}
 function mkCard(r){
   var c=META.colors[r.color]?r.color:'yellow',cm=META.colors[c],k=kindOf(r.item_key),kl=META.kinds[k]||'📌 기타';
-  var sec=el('section','card mk-card');sec.hidden=true;sec.dataset.id=r.id;sec.dataset.c=c;sec.dataset.k=k;sec.dataset.d=(r.created_at||'').slice(0,10);
+  var sec=el('section','card mk-card');sec.hidden=true;sec.dataset.id=r.id;sec.dataset.c=c;sec.dataset.k=k;sec.dataset.w=r.who||'';sec.dataset.d=(r.created_at||'').slice(0,10);
   sec.style.borderLeft='5px solid '+cm.border;
-  var hd=el('div','mk-head');hd.appendChild(el('span','chip mk-badge',cm.name));hd.appendChild(el('span','chip',kl));
+  var hd=el('div','mk-head');hd.appendChild(el('span','chip mk-badge',cm.name));hd.appendChild(el('span','chip',kl));if(r.who)hd.appendChild(el('span','chip','👤 '+r.who));
   var b=el('b');b.appendChild(el('span','no'));b.appendChild(document.createTextNode(r.item_title||r.item_key));hd.appendChild(b);
   hd.appendChild(el('span','meta',' · '+(r.created_at||'').replace('T',' ').slice(0,16)));sec.appendChild(hd);
   var bq=el('blockquote','mk-quote');
   if(r.prefix)bq.appendChild(el('span','meta','…'+r.prefix));
-  var mk=el('mark','hl-m hl-'+c,r.quote);bq.appendChild(mk);
+  var mk=el('mark','hl-m hl-'+c,r.quote);mk.dataset.who=r.who||'';mk.title=(r.who?'🖍️ '+r.who:'');bq.appendChild(mk);
   if(r.suffix)bq.appendChild(el('span','meta',r.suffix+'…'));
   sec.appendChild(bq);
   var ft=el('div','mk-foot'),sws=el('span','mk-sws');
@@ -400,17 +418,19 @@ function mkCard(r){
 }
 function cards(){return [].slice.call(box.querySelectorAll('.mk-card'))}
 function updateCounts(){
-  var cs=cards(),cc={},kc={};
-  cs.forEach(function(x){cc[x.dataset.c]=(cc[x.dataset.c]||0)+1;kc[x.dataset.k]=(kc[x.dataset.k]||0)+1});
+  var cs=cards(),cc={},kc={},wc={};
+  cs.forEach(function(x){cc[x.dataset.c]=(cc[x.dataset.c]||0)+1;kc[x.dataset.k]=(kc[x.dataset.k]||0)+1;if(x.dataset.w)wc[x.dataset.w]=(wc[x.dataset.w]||0)+1});
   tot.textContent=cs.length;
   [].forEach.call(fC.options,function(o){o.textContent=(o.value==='all'?'모두':META.colors[o.value].name)+' ('+(o.value==='all'?cs.length:(cc[o.value]||0))+')'});
   [].forEach.call(fK.options,function(o){o.textContent=(o.value==='all'?'모두':META.kinds[o.value])+' ('+(o.value==='all'?cs.length:(kc[o.value]||0))+')'});
+  [].forEach.call(fW.options,function(o){o.textContent=(o.value==='all'?'모두':o.value)+' ('+(o.value==='all'?cs.length:(wc[o.value]||0))+')'});
 }
 function apply(){
-  var c=fC.value,k=fK.value,r=fR.value,co=r==='all'?'':cutoff(+r),q=(fQ.value||'').trim().toLowerCase(),cs=cards();
+  var c=fC.value,k=fK.value,w=fW.value,r=fR.value,co=r==='all'?'':cutoff(+r),q=(fQ.value||'').trim().toLowerCase(),cs=cards();
   view=cs.filter(function(x){
     if(c!=='all'&&x.dataset.c!==c)return false;
     if(k!=='all'&&x.dataset.k!==k)return false;
+    if(w!=='all'&&x.dataset.w!==w)return false;
     if(co&&x.dataset.d<co)return false;
     if(q){var tx=(x.querySelector('b').textContent+' '+x.querySelector('.mk-quote').textContent).toLowerCase();if(tx.indexOf(q)<0)return false}
     return true;
@@ -453,7 +473,7 @@ box.addEventListener('click',function(ev){
     });
   }
 });
-[fC,fK,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});
+[fC,fK,fW,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});
 fP.onchange=function(){page=1;render()};
 fQ.oninput=function(){page=1;apply()};
 updateCounts();apply();
@@ -464,4 +484,4 @@ fetch(API+'markers').then(function(r){return r.ok?r.json():null}).then(function(
   updateCounts();apply();
 }).catch(function(){});
 })();</script>"""
-    (R.OUT / "markers.html").write_text(R.page("형광펜", css + body + js, "🖍️"), encoding="utf-8")
+    (R.OUT / "markers.html").write_text(R.page("형광펜", css + body + AUTH.JS + js, "🖍️"), encoding="utf-8")

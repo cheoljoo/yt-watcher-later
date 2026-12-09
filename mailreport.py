@@ -168,7 +168,7 @@ def build(diff, names, label, status, meta, problems, commits, report_url, env_i
     marks += [name(r["video_id"]) + small(f"💬 의견 action {'켬' if r.get('on_flag') else '끔'}{' · ✅ Action Done' if r.get('done') else ''} {esc(r.get('comment'))}") for r in touched("opinion_actions")]
     marks += [name(r["video_id"]) + small(f"⭐ 인상 깊은 영상 {'켬' if r.get('on_flag') else '끔'}") for r in touched("stars")]
     inputs = [f"{'✅' if r.get('ok') else '❌'} {esc(r.get('type'))} · {name(r.get('vid'))}" + small(f"{esc(r.get('ts'))} {esc(r.get('msg'))}") for r in added("inbox_applied")]
-    judged = [f"<b>{esc(r.get('status'))}</b> {esc(r.get('what_to_check'))}" + small(name(r.get("video_id"))) + f"<div>{esc(r.get('result'))}</div>"
+    judged = [f"<b>{esc(r.get('status'))}</b> {esc(r.get('what_to_check'))}" + small(name(r.get("video_id")) + (f" · 🤖 {esc(r.get('llm'))}" if r.get("llm") else "")) + f"<div>{esc(r.get('result'))}</div>"
               for r in touched("checks") if r.get("checked_at") and r.get("result")]
     marked = [name(r["video_id"]) + f"<div>{esc(r.get('note'))}</div>" for r in added("highlights")]
 

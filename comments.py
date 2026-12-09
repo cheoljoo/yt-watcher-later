@@ -1,9 +1,10 @@
 """별도 페이지(New Business 글·지표 연결 사례·선행지수·투자 방식)의 댓글 + AI 답변. 페이지 본문은 git 의 코드에서 만들고, 댓글만 DB(page_comments)에 둔다.
-- 여러 사람이 여러 개 쓴다. 작성자 이름은 직접 적는다(author_id 는 로그인 id 를 나중에 붙일 자리, 지금은 비움). 사람끼리의 답글은 없고 답은 AI 만 단다.
+- 여러 사람이 여러 개 쓴다. 작성자 이름은 직접 적는다(author_id 에는 로그인한 계정 id 가 들어간다). 사람끼리의 답글은 없고 답은 AI 만 단다.
 - 'AI 응답 요청'을 누른 댓글(ai_requested=1)만 cron(work.py 'comment' 단계)이 웹을 검색해 답한다.
 - 댓글 id 는 저장 버튼을 받은 서버가 한 번만 만들어 inbox 이벤트에 실어 보낸다(서비스·개발 서버 DB 에서 같은 id, 두 번 반영해도 중복 없음)."""
 import html, json, pathlib, re
 from html import escape as e
+import auth as AUTH
 import db as D
 import opinions as OPN
 
@@ -30,20 +31,24 @@ def title_of(page, out=None):
 
 
 def rows(con, page):
-    return [dict(r) for r in con.execute("SELECT id, author, body, created_at, ai_requested, ai_reply, ai_llm, ai_at FROM page_comments WHERE page=? ORDER BY created_at, rowid", (page,))]
+    return [dict(r) for r in con.execute("""SELECT c.id, c.author_id, a.email AS author_email, c.author, c.body, c.created_at,
+                                                   c.ai_requested, c.ai_reply, c.ai_llm, c.ai_at
+                                            FROM page_comments c LEFT JOIN accounts a ON a.id=c.author_id
+                                            WHERE c.page=? ORDER BY c.created_at, c.rowid""", (page,))]
 
 
-def add(con, page, cid, author, body, ask_ai):
+def add(con, page, cid, author, body, ask_ai, author_id=None):
     """댓글 저장. 반환 (ok, 메시지). 같은 id 가 이미 있으면 다시 넣지 않는다."""
     author, body = " ".join(str(author or "").split()), str(body or "").strip()
+    author_id = author_id or AUTH.current_uid()
     if title_of(page) is None: return False, "댓글을 달 수 없는 페이지입니다"
     if not re.fullmatch(r"[0-9a-f]{32}", str(cid or "")): return False, "댓글 번호가 잘못됐습니다"
     if not author: return False, "작성자 이름을 적어 주세요"
     if len(author) > MAX_AUTHOR: return False, f"작성자 이름은 {MAX_AUTHOR}자까지입니다"
     if not body: return False, "댓글 내용을 적어 주세요"
     if len(body) > MAX_BODY: return False, f"댓글은 {MAX_BODY}자까지입니다"
-    con.execute("INSERT OR IGNORE INTO page_comments(id,page,author,body,created_at,ai_requested,ai_requested_at) VALUES(?,?,?,?,?,?,?)",
-                (cid, page, author, body, OPN.now(), int(bool(ask_ai)), OPN.now() if ask_ai else None))
+    con.execute("INSERT OR IGNORE INTO page_comments(id,page,author_id,author,body,created_at,ai_requested,ai_requested_at) VALUES(?,?,?,?,?,?,?,?)",
+                (cid, page, author_id, author, body, OPN.now(), int(bool(ask_ai)), OPN.now() if ask_ai else None))
     con.commit()
     return True, "저장했습니다. AI 응답은 다음 새벽 실행에서 달립니다" if ask_ai else "저장했습니다"
 
@@ -102,19 +107,19 @@ CSS = """<style>.pc .it{border-top:1px solid var(--bd);padding:10px 0}.pc .tx{wh
 .pc button{font:inherit;margin:6px 6px 0 0;padding:5px 14px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}
 .pc button.pri{background:var(--ac);border-color:var(--ac);color:#fff}</style>"""
 
-JS = """<script>(function(){
+JS = AUTH.JS + """<script>(function(){
 var root=document.getElementById('pc');if(!root)return;
-var base=root.dataset.base||'',page=root.dataset.page,list=root.querySelector('.pc-list'),nm=root.querySelector('.pc-name'),ta=root.querySelector('textarea'),msg=root.querySelector('.pc-msg'),TK='ytwl_token',NK='ytwl_author';
+var base=root.dataset.base||'',page=root.dataset.page,list=root.querySelector('.pc-list'),nm=root.querySelector('.pc-name'),ta=root.querySelector('textarea'),msg=root.querySelector('.pc-msg'),NK='ytwl_author';
 function get(k){try{return localStorage.getItem(k)||''}catch(x){return ''}}
 function set(k,v){try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(x){}}
 function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n}
 function when(s){return (s||'').replace('T',' ').slice(0,16)}
-function post(path,body,cb){var t=get(TK);if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;set(TK,t)}
- fetch(base+'api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
-  if(p[0]==401){set(TK,'');cb(false,'토큰이 맞지 않습니다. 다시 눌러 입력하세요');return}cb(p[1].ok,p[1].message)}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
+function post(path,body,cb){
+ ytwlFetch(base+'api/'+path,body).then(function(p){
+  if(p[0]==401){cb(false,'로그인이 필요합니다');return}cb(p[1].ok,p[1].message)}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
 function draw(rows){list.textContent='';root.querySelector('.pc-n').textContent=rows.length;
  if(!rows.length)list.appendChild(el('p','meta','아직 댓글이 없습니다.'));
- rows.forEach(function(r){var it=el('div','it'),h=el('div');h.appendChild(el('b','',r.author));h.appendChild(el('span','meta',' · '+when(r.created_at)));it.appendChild(h);it.appendChild(el('div','tx',r.body));
+ rows.forEach(function(r){var it=el('div','it'),h=el('div');h.appendChild(el('b','',r.author));if(r.author_email)h.appendChild(el('span','meta',' · 👤 '+r.author_email));h.appendChild(el('span','meta',' · '+when(r.created_at)));it.appendChild(h);it.appendChild(el('div','tx',r.body));
   if(r.ai_reply){var a=el('div','ai');a.appendChild(el('b','','🤖 AI 응답 '));a.appendChild(el('span','meta','('+(r.ai_llm||'-')+' · '+when(r.ai_at).slice(0,10)+')'));a.appendChild(el('div','',r.ai_reply));it.appendChild(a)}
   else if(r.ai_requested)it.appendChild(el('div','meta','⏳ AI 응답 대기 중 — 다음 새벽 실행에서 달립니다'));
   else{var b=el('button','','🤖 AI 응답 요청'),m=el('span','meta');b.type='button';b.onclick=function(){m.textContent='요청 중…';post('comment_ai',{id:r.id},function(ok,t){m.textContent=(ok?'✅ ':'❌ ')+t;if(ok)load()})};it.appendChild(b);it.appendChild(m)}
@@ -124,8 +129,7 @@ var btns=[].slice.call(root.querySelectorAll('.pc-add'));
 btns.forEach(function(b){b.onclick=function(){var author=nm.value.trim(),text=ta.value.trim();
  if(!author){msg.textContent='❌ 작성자 이름을 적어 주세요';nm.focus();return}if(!text){msg.textContent='❌ 댓글 내용을 적어 주세요';ta.focus();return}
  btns.forEach(function(x){x.disabled=true});msg.textContent='저장 중…';var done=false;
- post('comment',{id:page,author:author,text:text,ai:b.dataset.ai==='1'},function(ok,t){done=true;btns.forEach(function(x){x.disabled=false});msg.textContent=(ok?'✅ ':'❌ ')+t;if(ok){set(NK,author);ta.value='';load()}});
- if(!get(TK))btns.forEach(function(x){x.disabled=false})}});
+ post('comment',{id:page,author:author,text:text,ai:b.dataset.ai==='1'},function(ok,t){done=true;btns.forEach(function(x){x.disabled=false});msg.textContent=(ok?'✅ ':'❌ ')+t;if(ok){set(NK,author);ta.value='';load()}});}});
 nm.value=get(NK);draw(JSON.parse(document.getElementById('pc-data').textContent));load();
 })();</script>"""
 

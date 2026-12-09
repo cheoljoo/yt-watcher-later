@@ -73,25 +73,32 @@ def attrs(ind, count=True, cls=""):
 BAR = ("<div style='margin:14px 0;display:flex;gap:14px;flex-wrap:wrap;align-items:center'>"
        "<label>🌏 국가 <select id=if-k style='font:inherit;padding:4px 8px'></select></label>"
        "<label>🏷️ 분류 <select id=if-c style='font:inherit;padding:4px 8px'></select></label>"
+       "<label>👤 Who <select id=if-w style='font:inherit;padding:4px 8px'></select></label>"
        "<span class=meta id=if-info></span></div>")
 
 JS = """<script>(function(){
-var KN=%s,kS=document.getElementById('if-k'),cS=document.getElementById('if-c'),info=document.getElementById('if-info'),
+var KN=%s,WN=%s,kS=document.getElementById('if-k'),cS=document.getElementById('if-c'),wS=document.getElementById('if-w'),info=document.getElementById('if-info'),
  its=[].slice.call(document.querySelectorAll('.ind-it')),gh=[].slice.call(document.querySelectorAll('.ind-grp')),
  cnt=[].slice.call(document.querySelectorAll('[data-count-of]')),order=[];
 var base=its.filter(function(x){return x.dataset.n});
 base.forEach(function(x){if(order.indexOf(x.dataset.c)<0)order.push(x.dataset.c)});
 function inK(x,k){return k==='all'||x.dataset.k===k}
+function fillW(){if(!wS)return;wS.innerHTML='<option value=all>모두 ('+base.length+')</option>';WN.forEach(function(w){var n=base.filter(function(x){return (x.dataset.w||'').split('|').indexOf(w)>=0}).length;wS.innerHTML+='<option value="'+w+'">'+w+' ('+n+')</option>'});if(window.ytwlSyncWho)window.ytwlSyncWho(true)}
 function fillK(){kS.innerHTML='<option value=all>모두 ('+base.length+')</option>';Object.keys(KN).forEach(function(k){var n=base.filter(function(x){return x.dataset.k===k}).length;if(n)kS.innerHTML+='<option value='+k+'>'+KN[k]+' ('+n+')</option>'})}
 function fillC(){var k=kS.value,keep=cS.value,m={};base.forEach(function(x){if(inK(x,k))m[x.dataset.c]=(m[x.dataset.c]||0)+1});
  var tot=base.filter(function(x){return inK(x,k)}).length;cS.innerHTML='<option value=all>모두 ('+tot+')</option>';
  order.forEach(function(c){if(m[c])cS.innerHTML+='<option value="'+c+'">'+c+' ('+m[c]+')</option>'});cS.value=m[keep]?keep:'all'}
-function apply(){var k=kS.value,c=cS.value;
- its.forEach(function(x){x.hidden=!(inK(x,k)&&(c==='all'||x.dataset.c===c))});
+function apply(){var k=kS.value,c=cS.value,w=wS?wS.value:'all';
+ its.forEach(function(x){x.hidden=!(inK(x,k)&&(c==='all'||x.dataset.c===c)&&(w==='all'||(x.dataset.w||'').split('|').indexOf(w)>=0))});
  gh.forEach(function(h){var g=h.dataset.g,any=its.some(function(x){return !x.hidden&&(g.indexOf('|')<0?x.dataset.k:x.dataset.k+'|'+x.dataset.c)===g});h.hidden=!any});
  cnt.forEach(function(s){var sc=document.getElementById(s.dataset.countOf);s.textContent=sc?[].slice.call(sc.querySelectorAll('.ind-it')).filter(function(x){return !x.hidden}).length:''});
  info.textContent=base.filter(function(x){return !x.hidden}).length+'개 표시'}
-kS.onchange=function(){fillC();apply()};cS.onchange=apply;fillK();fillC();apply()})();
+kS.onchange=function(){fillC();apply()};cS.onchange=apply;if(wS)wS.onchange=apply;fillW();fillK();fillC();apply()})();
 </script>"""
 
-def js(): return JS % ("{" + ",".join(f"'{k}':'{v}'" for k, v in COUNTRIES) + "}")
+def js():
+    import json, auth as AUTH, db as D
+    con = D.connect()
+    try: ws = AUTH.all_emails(con)
+    finally: con.close()
+    return JS % ("{" + ",".join(f"'{k}':'{v}'" for k, v in COUNTRIES) + "}", json.dumps(ws, ensure_ascii=False))

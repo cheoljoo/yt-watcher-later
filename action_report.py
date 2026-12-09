@@ -11,6 +11,7 @@ psncs 등에서 화면에 보이는 reports/action_reports/ 는 DB 로 매번 �
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 import cronreport
 from html import escape as e
+import auth as AUTH
 import db as D
 import opinions as OPN
 
@@ -39,8 +40,8 @@ def request(con, vid, on=True):
             return False, "액션으로 표시된 항목이 아닙니다"
         if not any(con.execute(f"SELECT 1 FROM {t} WHERE video_id=? AND TRIM(COALESCE(comment,''))<>''", (vid,)).fetchone() for t in ("actions", "opinion_actions")):
             return False, "먼저 '직접 해보고 느낀 점' 칸에 질문이나 요청을 쓰고 저장을 누르세요"
-        con.execute("""INSERT INTO action_reports(video_id,on_flag,requested_at,attempts,error) VALUES(?,1,?,0,NULL)
-                       ON CONFLICT(video_id) DO UPDATE SET on_flag=1, requested_at=excluded.requested_at, attempts=0, error=NULL""", (vid, OPN.now()))
+        con.execute("""INSERT INTO action_reports(video_id,on_flag,requested_at,attempts,error,account_id) VALUES(?,1,?,0,NULL,?)
+                       ON CONFLICT(video_id) DO UPDATE SET on_flag=1, requested_at=excluded.requested_at, attempts=0, error=NULL, account_id=COALESCE(excluded.account_id, action_reports.account_id)""", (vid, OPN.now(), AUTH.current_uid()))
         con.commit()
         return True, "요청했습니다. 다음 새벽 실행에서 claude 가 보고서를 만듭니다"
     con.execute("UPDATE action_reports SET on_flag=0 WHERE video_id=?", (vid,)); con.commit()
@@ -65,7 +66,7 @@ def set_status(con, vid, value):
     if value not in ("selected", "drop"): return False, "selected 또는 drop 만 고를 수 있습니다"
     cur = row(con, vid)
     if not cur or not cur["done_at"]: return False, "만들어진 보고서가 없습니다"
-    con.execute("UPDATE action_reports SET status=?, status_at=? WHERE video_id=?", (value, OPN.now(), vid)); con.commit()
+    con.execute("UPDATE action_reports SET status=?, status_at=?, account_id=COALESCE(?, account_id) WHERE video_id=?", (value, OPN.now(), AUTH.current_uid(), vid)); con.commit()
     return True, f"{value} 로 표시했습니다"
 
 
@@ -78,7 +79,8 @@ def state(r):
 
 
 def all_json(con):
-    return {r["video_id"]: {"state": state(r), "path": r["path"] or "", "status": status_of(r)} for r in con.execute("SELECT * FROM action_reports")}
+    return {r["video_id"]: {"state": state(r), "path": r["path"] or "", "status": status_of(r), "who": r["who"] or ""}
+            for r in con.execute("SELECT ar.*, a.email AS who FROM action_reports ar LEFT JOIN accounts a ON a.id=ar.account_id")}
 
 
 def pending(con):
@@ -425,31 +427,30 @@ def render(con, r, comments=False):
         name = f"<a href='{e(u)}' target=_blank rel=noopener>{e(x['title'])}</a>" if u else e(x["title"])
         src += f"<li>{name} <span class=meta>{e(x.get('date') or '')}</span></li>"
     h += f"<section class=card><h3>출처</h3><ol>{src}</ol></section>"
-    if comments:                    # 화면용(reports/)에만: 상태 버튼과 댓글 칸
+    if comments:                    # 화면용(reports/)에만: 상태 버튼과 댓글 칸 + 형광펜
+        import comments as C, markers
+        h = f"<div data-hl-item='ar:{e(vid)}' data-hl-title='액션 보고서: {e(r['title'] or vid)}' data-hl-url='{e(r['path'] or '')}'>" + h + "</div>"
         h += (f"<section class=card><h3>{badge(r)}이 보고서를 어떻게 할까요?</h3><p class=meta>selected 와 drop 중 하나만 고를 수 있고, 마지막에 누른 값이 남습니다. 이 페이지에서는 언제든 바꿀 수 있습니다.</p>"
               + status_buttons(vid, base="../", page_badge=True, current=status_of(r)) + "</section>" + LIST_JS)
-        import comments as C
-        h += C.block(comment_key(r), con, base="../")
+        h += C.block(comment_key(r), con, base="../") + markers.assets(comment_key(r))
     return R.page(r["title"] or "액션 보고서", h, "📑")
 
 
-LIST_JS = """<style>.rst-btns{margin-top:10px}.rst-btns button{font:inherit;margin-right:8px;padding:5px 16px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}
+LIST_JS = AUTH.JS + """<style>.rst-btns{margin-top:10px}.rst-btns button{font:inherit;margin-right:8px;padding:5px 16px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}
 .rst-btns button[data-v=selected].on{background:#1a8a4a;border-color:#1a8a4a;color:#fff;font-weight:600}.rst-btns button[data-v=drop].on{background:#c92a2a;border-color:#c92a2a;color:#fff;font-weight:600}</style>
 <script>(function(){
-var TK='ytwl_token',LABEL=__LABEL__;
-function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
+var LABEL=__LABEL__;
 function paint(box,v){var card=box.closest('section');
  // 목록은 그 카드의 배지만, 보고서 페이지(data-page-badge)는 제목의 배지까지 맞춘다
  [].forEach.call((box.dataset.pageBadge?document:card).querySelectorAll('.rst'),function(b){b.className='rst rst-'+v;b.textContent=LABEL[v]});card.setAttribute('data-f-status',v);
  [].forEach.call(box.querySelectorAll('button'),function(x){var on=x.dataset.v===v;x.classList.toggle('on',on);x.setAttribute('aria-pressed',on?'true':'false')})}
 var boxes=[].slice.call(document.querySelectorAll('.rst-btns'));
 boxes.forEach(function(box){var msg=box.querySelector('.rst-msg');[].forEach.call(box.querySelectorAll('button'),function(btn){btn.onclick=function(){
- var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
  var v=btn.dataset.v;msg.textContent='저장 중…';
  // 누른 순서대로 보내 마지막에 누른 값이 남게 한다
- box._q=(box._q||Promise.resolve()).then(function(){return fetch((box.dataset.base||'')+'api/action_report_status',{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify({id:box.dataset.vid,text:v})})
-  .then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
-   if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}msg.textContent='❌ 토큰이 맞지 않습니다. 다시 눌러 입력하세요';return}
+ box._q=(box._q||Promise.resolve()).then(function(){return ytwlFetch((box.dataset.base||'')+'api/action_report_status',{id:box.dataset.vid,text:v})
+  .then(function(p){
+   if(p[0]==401){msg.textContent='❌ 로그인이 필요합니다';return}
    if(p[1].ok)paint(box,v);msg.textContent=(p[1].ok?'✅ ':'❌ ')+p[1].message}).catch(function(){msg.textContent='❌ 저장 서버에 연결하지 못했습니다'})})}})});
 // 페이지가 낡았으면(이미 고른 보고서) 버튼을 치우고 배지만 맞춘다
 if(boxes.length)fetch((boxes[0].dataset.base||'')+'api/action_reports').then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;
@@ -481,27 +482,33 @@ def build_list(con, done):
     if not done:
         body += "<p class=meta>아직 만들어진 보고서가 없습니다. <a href='actions.html'>액션 페이지</a>에서 '📑 별도 페이지 생성(LLM)'을 누르면 다음 새벽 실행에서 만들어집니다.</p>"
     else:
+        vwho = AUTH.who_of_videos(con)
+        whos = {r["video_id"]: sorted(vwho.get(r["video_id"], set()) | ({r["who"]} if r["who"] else set())) for r in done}
         body += LF.bar([("topic", "🏷️ 주제", LF.topics([cat[r["video_id"]] for r in done], R.CAT_ORDER, R.CAT_ICON)),
                         ("llm", "🤖 작성 AI", LF.counted(r["llm"] or "-" for r in done)),
-                        ("status", "🚦 상태", [(k, v) for k, v in STATUS.items()])], date_label="작성 기간")
+                        ("status", "🚦 상태", [(k, v) for k, v in STATUS.items()]),
+                        ("who", "👤 Who", AUTH.who_options(con, [w for ws in whos.values() for w in ws]))], date_label="작성 기간")
         items = ""
         for r in done:
             c, sb = cat[r["video_id"]]
             s = subject(con, r["video_id"]) or {"title": r["video_id"], "page": "index.html"}
             st = status_of(r)
+            who_str = ", ".join(whos[r["video_id"]])
             buttons = status_buttons(r["video_id"]) if st == "preview" else ""
-            items += (f"<section class=card{LF.item(r['done_at'], topic=LF.topic_values(c, sb), llm=r['llm'] or '-', status=st)}>"
+            items += (f"<section class=card id='ar-ls-{e(r['video_id'])}' data-hl-item='ar:{e(r['video_id'])}' data-hl-title='액션 보고서: {e(r['title'] or r['video_id'])}' data-hl-url='{e(r['path'])}'{LF.item(r['done_at'], topic=LF.topic_values(c, sb), llm=r['llm'] or '-', status=st, who=whos[r['video_id']])}>"
                       f"<h3>{badge(r)}{R.nosc(r['video_id'])}<a href='{e(r['path'])}'>{e(r['title'] or '보고서')}</a></h3>"
-                      f"<div class=meta>📅 {e((r['done_at'] or '')[:10])} · 🏷️ {e(c or '기타')}/{e(sb or '기타')} · 🤖 {e(r['llm'] or '-')}</div>"
+                      f"<div class=meta>📅 {e((r['done_at'] or '')[:10])} · 🏷️ {e(c or '기타')}/{e(sb or '기타')} · 🤖 {e(r['llm'] or '-')}"
+                      + (f" · 👤 {e(who_str)}" if who_str else "") + "</div>"
                       f"<p>{e(r['summary'] or '')}</p><div class=meta>출발점: <a href='{e(s['page'])}'>{e(s['title'] or r['video_id'])} ›</a></div>{buttons}</section>")
-        body += items + LF.tail() + LIST_JS
+        import markers
+        body += items + LF.tail() + LIST_JS + markers.assets("action_report_list")
     (R.OUT / "action_report_list.html").write_text(R.page("액션 보고서", body, "📑"), encoding="utf-8")
 
 
 def build(con):
     import report as R
     R.OUT.mkdir(exist_ok=True)
-    done = con.execute("SELECT * FROM action_reports WHERE done_at IS NOT NULL AND body_json IS NOT NULL ORDER BY done_at DESC").fetchall()
+    done = con.execute("SELECT ar.*, a.email AS who FROM action_reports ar LEFT JOIN accounts a ON a.id=ar.account_id WHERE ar.done_at IS NOT NULL AND ar.body_json IS NOT NULL ORDER BY ar.done_at DESC").fetchall()
     build_list(con, done)
     if not done: return
     out = R.OUT / DIR

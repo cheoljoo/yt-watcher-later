@@ -7,6 +7,8 @@
   uv run tagview.py     # reports/tags.html 만 다시 만들기 (report.build_all 도 호출)
 """
 import collections, json
+from html import escape as e
+import auth as AUTH
 import db as D
 
 CSS = """<style>
@@ -28,7 +30,7 @@ CSS = """<style>
 
 JS = """<script>(function(){
 var D=JSON.parse(document.getElementById('tv-data').textContent),V=D.videos,N=D.names,
- sel={c:null,s:null,t:[]},page=1,allChips=false,fO=document.getElementById('f-sort'),fP=document.getElementById('f-per');
+ sel={c:null,s:null,t:[]},page=1,allChips=false,fO=document.getElementById('f-sort'),fP=document.getElementById('f-per'),fW=document.getElementById('f-who');
 function pref(k,v){try{if(v==null)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
 fO.value=pref('tv-sort')||'u-desc';fP.value=pref('tv-per')||'20';
 // 정렬: u=업로드, p=처리 / desc=최근(기본), asc=오래된
@@ -40,7 +42,7 @@ function pager(id,pages){var p=document.getElementById(id);p.textContent='';if(p
 function el(tag,cls,text){var x=document.createElement(tag);if(cls)x.className=cls;if(text!=null)x.textContent=text;return x}
 function btn(text,on,click){var b=el('button',on?'on':'',text);b.type='button';b.onclick=click;return b}
 function has(v,k){return v.k.indexOf(k)>=0}
-function match(v){return (!sel.c||v.c===sel.c)&&(!sel.s||v.s===sel.s)&&sel.t.every(function(k){return has(v,k)})}
+function match(v){return (!sel.c||v.c===sel.c)&&(!sel.s||v.s===sel.s)&&(!fW||fW.value==='all'||(v.w||[]).indexOf(fW.value)>=0)&&sel.t.every(function(k){return has(v,k)})}
 function save(){var p=[];if(sel.c)p.push('c='+encodeURIComponent(sel.c));if(sel.s)p.push('s='+encodeURIComponent(sel.s));sel.t.forEach(function(k){p.push('t='+encodeURIComponent(k))});
  history.replaceState(null,'',p.length?'#'+p.join('&'):location.pathname)}
 function load(){sel={c:null,s:null,t:[]};location.hash.slice(1).split('&').forEach(function(p){var i=p.indexOf('=');if(i<0)return;var a=p.slice(0,i),v;try{v=decodeURIComponent(p.slice(i+1))}catch(e){return}
@@ -68,6 +70,7 @@ function render(){
 [].forEach.call(document.querySelectorAll('.tree button'),function(b){b.onclick=function(e){e.preventDefault();var d=b.dataset;
  if(b.parentNode.tagName==='SUMMARY')b.parentNode.parentNode.open=true;go(d.c||null,d.s||null,d.t?[d.t]:[])}});
 document.getElementById('tq').oninput=render;
+if(fW)fW.onchange=function(){page=1;render()};
 fO.onchange=function(){pref('tv-sort',fO.value);page=1;render()};fP.onchange=function(){pref('tv-per',fP.value);page=1;render()};
 window.addEventListener('hashchange',function(){load();page=1;render()});
 load();render()})();</script>"""
@@ -90,6 +93,7 @@ def collect(con):
     videos = []
     from report import no_script_ids
     no_script = no_script_ids()
+    vwho = AUTH.who_of_videos(con)
     for v in con.execute("""SELECT id, title, channel, category, subtag, one_liner, upload_date, COALESCE(run_id, processed_date) AS run, COALESCE(processed_at, processed_date, '') AS done_at FROM videos WHERE status='done'
                             ORDER BY COALESCE(upload_date,'') DESC, COALESCE(processed_at,'') DESC"""):
         c, s = v["category"] or "기타", names.get(key(v["subtag"] or ""), v["subtag"] or "기타")
@@ -97,7 +101,7 @@ def collect(con):
         all_keys = list(dict.fromkeys(k for _, k in mine))
         extra = list(dict.fromkeys(k for l, k in mine if l == 3 and k not in (key(c), key(s))))
         videos.append({"title": v["title"] or v["id"], "ch": v["channel"] or "", "c": c, "s": s, "x": extra, "k": all_keys, "one": v["one_liner"] or "",
-                       "d": v["upload_date"] or "", "p": v["done_at"], "href": f"{v['run']}.html#v-{v['id']}", "ns": int(v["id"] in no_script)})
+                       "d": v["upload_date"] or "", "p": v["done_at"], "href": f"{v['run']}.html#v-{v['id']}", "ns": int(v["id"] in no_script), "w": sorted(vwho.get(v["id"], ()))})
     return videos, names
 
 
@@ -129,11 +133,12 @@ def build(con=None):
     data = json.dumps({"videos": videos, "names": names}, ensure_ascii=False).replace("<", "\\u003c")
     sort = "".join(f"<option value={v}>{t}</option>" for v, t in (("u-desc", "업로드 (최근)"), ("u-asc", "업로드 (오래된)"), ("p-desc", "처리날짜 (최근)"), ("p-asc", "처리날짜 (오래된)")))
     per = "".join(f"<option value={n}>{n}개</option>" for n in (10, 20, 50, 100))
+    who = "<option value=all>모두</option>" + "".join(f"<option value='{e(v)}'>{e(lbl)}</option>" for v, lbl in AUTH.who_options(con, [w for x in videos for w in x.get("w", ())]))
     body = (f"<h1>🏷️ 태그별 보기</h1><p class=meta>분석한 영상 {len(videos)}개 · 태그 {len(names)}개 · 왼쪽은 <b>카테고리 → 주제 → 추가 태그</b> 계층, 태그 칩을 여러 개 누르면 모두 붙은 영상만 · "
             f"<a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='index.html'>🏠 홈</a></p>"
             f"<div class=tv><nav class=tree>{tree_html(videos, names)}</nav>"
             f"<div><input id=tq type=search placeholder='태그 이름 찾기'><div class=chips id=tv-chips></div>"
-            f"<div class=bar id=tv-top><label>↕️ 정렬 <select id=f-sort>{sort}</select></label><label>📄 한 페이지 <select id=f-per>{per}</select></label></div>"
+            f"<div class=bar id=tv-top><label>👤 Who <select id=f-who>{who}</select></label><label>↕️ 정렬 <select id=f-sort>{sort}</select></label><label>📄 한 페이지 <select id=f-per>{per}</select></label></div>"
             f"<p class=meta id=tv-info></p><div class=pager id=pg-top></div><div id=tv-list></div><div class=pager id=pg-bot></div></div></div>"
             f"<script type='application/json' id=tv-data>{data}</script>")
     (R.OUT / "tags.html").write_text(R.page("태그별 보기", CSS + body + JS, "🏷️"), encoding="utf-8")

@@ -4,6 +4,7 @@
 import contextlib, contextvars, json, re
 import todo
 from html import escape as e
+import auth as AUTH
 import db as D
 
 MAX_LEN = 5000
@@ -40,8 +41,8 @@ def save_mine(con, vid, text):
         con.execute("DELETE FROM opinions WHERE video_id=?", (vid,))
         con.execute("UPDATE opinion_actions SET on_flag=0, done=0, done_at=NULL WHERE video_id=?", (vid,))     # 지운 의견의 action 이 새 의견에 되살아나지 않게(메모는 보관)
         con.commit(); return True, "삭제했습니다"
-    con.execute("INSERT INTO opinions(video_id,my_opinion,my_at) VALUES(?,?,?) ON CONFLICT(video_id) DO UPDATE SET my_opinion=excluded.my_opinion, my_at=excluded.my_at",
-                (vid, text, now()))
+    con.execute("INSERT INTO opinions(video_id,my_opinion,my_at,account_id) VALUES(?,?,?,?) ON CONFLICT(video_id) DO UPDATE SET my_opinion=excluded.my_opinion, my_at=excluded.my_at, account_id=COALESCE(excluded.account_id, opinions.account_id)",
+                (vid, text, now(), AUTH.current_uid()))
     con.commit()
     return True, "저장했습니다. AI 의견은 다음 새벽 실행에서 달립니다"
 
@@ -50,8 +51,8 @@ def save_mine(con, vid, text):
 TABLES = {"video": "actions", "opinion": "opinion_actions"}
 
 def _flag(con, table, vid, on):
-    con.execute(f"INSERT INTO {table}(video_id,on_flag,on_at) VALUES(?,?,?) ON CONFLICT(video_id) DO UPDATE SET on_flag=excluded.on_flag, on_at=excluded.on_at",
-                (vid, 1 if on else 0, now()))
+    con.execute(f"INSERT INTO {table}(video_id,on_flag,on_at,account_id) VALUES(?,?,?,?) ON CONFLICT(video_id) DO UPDATE SET on_flag=excluded.on_flag, on_at=excluded.on_at, account_id=COALESCE(excluded.account_id, {table}.account_id)",
+                (vid, 1 if on else 0, now(), AUTH.current_uid()))
     con.commit()
     return True, "직접 해볼 것으로 표시했습니다" if on else "표시를 해제했습니다 (남긴 메모는 그대로 보관됩니다)"
 
@@ -61,9 +62,9 @@ def set_action(con, vid, on, plan=None):
     if on and plan is not None:
         plan = (plan or "").strip()
         if len(plan) > MAX_LEN: return False, f"{MAX_LEN}자까지 저장할 수 있습니다"
-        con.execute("""INSERT INTO actions(video_id,on_flag,on_at,plan) VALUES(?,1,?,?)
-                       ON CONFLICT(video_id) DO UPDATE SET on_flag=1, on_at=excluded.on_at, plan=excluded.plan""",
-                    (vid, now(), plan))
+        con.execute("""INSERT INTO actions(video_id,on_flag,on_at,plan,account_id) VALUES(?,1,?,?,?)
+                       ON CONFLICT(video_id) DO UPDATE SET on_flag=1, on_at=excluded.on_at, plan=excluded.plan, account_id=COALESCE(excluded.account_id, actions.account_id)""",
+                    (vid, now(), plan, AUTH.current_uid()))
         con.commit()
         return True, "직접 해볼 것으로 표시했습니다 (무엇을 해볼지도 저장됨)" if plan else "직접 해볼 것으로 표시했습니다"
     return _flag(con, "actions", vid, on)
@@ -81,7 +82,7 @@ def save_action_comment(con, vid, text, kind="video"):
     if len(text) > MAX_LEN: return False, f"{MAX_LEN}자까지 저장할 수 있습니다"
     table = TABLES[kind]
     if not _marked(con, table, vid): return False, "액션으로 표시된 항목이 아닙니다"
-    con.execute(f"UPDATE {table} SET comment=?, comment_at=? WHERE video_id=?", (text, now(), vid))
+    con.execute(f"UPDATE {table} SET comment=?, comment_at=?, account_id=COALESCE(?, account_id) WHERE video_id=?", (text, now(), AUTH.current_uid(), vid))
     con.commit()
     return True, "저장했습니다"
 
@@ -89,13 +90,14 @@ def set_done(con, vid, done, kind="video"):
     """'Action Done': 액션을 실제로 했다는 표시(다시 누르면 해제)."""
     table = TABLES[kind]
     if not _marked(con, table, vid): return False, "액션으로 표시된 항목이 아닙니다"
-    con.execute(f"UPDATE {table} SET done=?, done_at=? WHERE video_id=?", (1 if done else 0, now() if done else None, vid))
+    con.execute(f"UPDATE {table} SET done=?, done_at=?, account_id=COALESCE(?, account_id) WHERE video_id=?", (1 if done else 0, now() if done else None, AUTH.current_uid(), vid))
     con.commit()
     return True, "처리완료로 표시했습니다" if done else "처리완료 표시를 해제했습니다"
 
 def _actions_json(con, table):
     has_plan = table == "actions"
-    return {r["video_id"]: {"on": bool(r["on_flag"]), "comment": r["comment"] or "", "done": bool(r["done"]), **({"plan": r["plan"] or ""} if has_plan else {})} for r in con.execute(f"SELECT * FROM {table}")}
+    return {r["video_id"]: {"on": bool(r["on_flag"]), "comment": r["comment"] or "", "done": bool(r["done"]), "who": r["who"] or "", **({"plan": r["plan"] or ""} if has_plan else {})}
+            for r in con.execute(f"SELECT t.*, a.email AS who FROM {table} t LEFT JOIN accounts a ON a.id=t.account_id")}
 
 def actions_json(con):
     return _actions_json(con, "actions")
@@ -107,13 +109,13 @@ def opinion_actions_json(con):
 def set_star(con, vid, on):
     if not (con.execute("SELECT 1 FROM videos WHERE id=?", (vid,)).fetchone() or con.execute("SELECT 1 FROM highlights WHERE video_id=?", (vid,)).fetchone()):
         return False, "알 수 없는 영상입니다"
-    con.execute("INSERT INTO stars(video_id,on_flag,on_at) VALUES(?,?,?) ON CONFLICT(video_id) DO UPDATE SET on_flag=excluded.on_flag, on_at=excluded.on_at",
-                (vid, 1 if on else 0, now()))
+    con.execute("INSERT INTO stars(video_id,on_flag,on_at,account_id) VALUES(?,?,?,?) ON CONFLICT(video_id) DO UPDATE SET on_flag=excluded.on_flag, on_at=excluded.on_at, account_id=COALESCE(excluded.account_id, stars.account_id)",
+                (vid, 1 if on else 0, now(), AUTH.current_uid()))
     con.commit()
     return True, "별표를 달았습니다 — 인상 깊은 영상 페이지에 나옵니다" if on else "별표를 뗐습니다 (상세 분석이 있었다면 DB에 그대로 보관됩니다)"
 
 def stars_json(con):
-    return {r["video_id"]: bool(r["on_flag"]) for r in con.execute("SELECT * FROM stars")}
+    return {r["video_id"]: ((r["who"] or True) if r["on_flag"] else False) for r in con.execute("SELECT s.*, a.email AS who FROM stars s LEFT JOIN accounts a ON a.id=s.account_id")}
 
 def pending(con):
     """내 의견은 있고 AI 의견이 없는 영상, 부자들 항목, TODO 항목."""
@@ -145,7 +147,8 @@ def apply_ai(con, items):
     return n
 
 def all_json(con):
-    return {r["video_id"]: {"my": r["my_opinion"] or "", "ai": r["ai_reply"] or "", "llm": r["ai_llm"] or ""} for r in con.execute("SELECT * FROM opinions")}
+    return {r["video_id"]: {"my": r["my_opinion"] or "", "ai": r["ai_reply"] or "", "llm": r["ai_llm"] or "", "who": r["who"] or ""}
+            for r in con.execute("SELECT o.*, a.email AS who FROM opinions o LEFT JOIN accounts a ON a.id=o.account_id")}
 
 def task_line(r):
     pts = ""
@@ -169,44 +172,45 @@ SCHEMA = {"type": "object", "required": ["items"], "properties": {"items": {"typ
     "type": "object", "required": ["id", "reply"], "properties": {"id": {"type": "string"}, "reply": {"type": "string"}}}}}}
 
 # ── 영상 카드용 칸 ────────────────────────────────────────────────
-OP_JS = """<script>(function(){
-var API='api/',TK='ytwl_token';
-function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
-function lock(card,d){var box=card.querySelector('.op-body');box.innerHTML='';var a=document.createElement('div');a.className='op-my';a.textContent=d.my;box.appendChild(a);
+OP_JS = AUTH.JS + """<script>(function(){
+var API='api/';
+function lock(card,d){var box=card.querySelector('.op-body');box.innerHTML='';var w=card.querySelector('.op-who');if(w)w.textContent=d.who?(' 👤 '+d.who):'';var a=document.createElement('div');a.className='op-my';a.textContent=d.my;box.appendChild(a);
  if(d.ai){var b=document.createElement('div');b.className='op-ai';var s=document.createElement('b');s.textContent='🤖 AI 의견 ';var m=document.createElement('span');m.className='meta';m.textContent='('+(d.llm||'-')+')';
   var t=document.createElement('div');t.style.whiteSpace='pre-wrap';t.textContent=d.ai;b.appendChild(s);b.appendChild(m);b.appendChild(t);box.appendChild(b);}}
 document.querySelectorAll('.op').forEach(function(box){
  var vid=box.getAttribute('data-vid'),ta=box.querySelector('textarea'),btn=box.querySelector('.op-save'),msg=box.querySelector('.op-msg');
  if(!btn)return;
- btn.addEventListener('click',function(){var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
+ btn.addEventListener('click',function(){
   msg.textContent='저장 중…';
-  fetch(API+'save',{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify({id:vid,text:ta.value})})
-   .then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
-    if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}msg.textContent='❌ 토큰이 맞지 않습니다. 다시 눌러 입력하세요';return}
+  ytwlFetch(API+'save',{id:vid,text:ta.value}).then(function(p){
+    if(p[0]==401){msg.textContent='❌ 로그인이 필요합니다';return}
+    if(p[1].ok){var w=box.querySelector('.op-who');if(w&&p[1].who)w.textContent=' 👤 '+p[1].who}
     msg.textContent=(p[1].ok?'✅ ':'❌ ')+p[1].message}).catch(function(){msg.textContent='❌ 저장 서버에 연결하지 못했습니다'});});
 });
 fetch(API+'opinions').then(function(r){return r.json()}).then(function(all){   // 저장 후 새로 고쳐도 최신 내용이 보이게
  document.querySelectorAll('.op').forEach(function(box){var d=all[box.getAttribute('data-vid')];if(!d)return;
+  var w=box.querySelector('.op-who');if(w&&d.who)w.textContent=' 👤 '+d.who;
   if(d.ai){lock(box,d)}else{var ta=box.querySelector('textarea');if(ta&&document.activeElement!==ta&&!ta.dataset.dirty)ta.value=d.my}});}).catch(function(){});
 document.querySelectorAll('.op textarea').forEach(function(t){t.addEventListener('input',function(){t.dataset.dirty=1})});
 
-function post(path,body,cb){var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
- fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
-  if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}cb(false,'토큰이 맞지 않습니다. 다시 눌러 입력하세요');return}cb(p[1].ok,p[1].message,p[1])}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
+function post(path,body,cb){
+ ytwlFetch(API+path,body).then(function(p){
+  if(p[0]==401){cb(false,'로그인이 필요합니다');return}cb(p[1].ok,p[1].message,p[1])}).catch(function(){cb(false,'저장 서버에 연결하지 못했습니다')})}
 document.querySelectorAll('.act-plan').forEach(function(t){t.addEventListener('input',function(){t.dataset.dirty=1})});
+function setWho(el,cls,who){if(!el)return;var w=el.querySelector('.'+cls);if(w)w.textContent=who?('👤 '+who):''}
 function paint(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'🎯 직접 해볼 것 (표시됨)':'🎯 직접 해보기'}
 document.querySelectorAll('.act-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.act-msg'),p=b.parentNode.querySelector('.act-plan');m.textContent='저장 중…';
  var body={id:b.getAttribute('data-vid'),on:on};if(on&&p)body.text=p.value;
- post('action',body,function(ok,msg){if(ok){paint(b,on);if(on&&p)delete p.dataset.dirty}m.textContent=(ok?'✅ ':'❌ ')+msg})})});
+ post('action',body,function(ok,msg,res){if(ok){paint(b,on);if(on&&p)delete p.dataset.dirty;if(res&&res.who)setWho(b.parentNode,'act-who',res.who)}m.textContent=(ok?'✅ ':'❌ ')+msg})})});
 function paintO(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'💬 의견 action (표시됨)':'💬 의견 action'}
 document.querySelectorAll('.oa-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.oa-msg');m.textContent='저장 중…';
- post('opinion_action',{id:b.getAttribute('data-vid'),on:on},function(ok,msg){if(ok)paintO(b,on);m.textContent=(ok?'✅ ':'❌ ')+msg})})});
-fetch(API+'opinion_actions').then(function(r){return r.ok?r.json():null}).then(function(all){if(all)document.querySelectorAll('.oa-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paintO(b,!!(d&&d.on))})}).catch(function(){});
+ post('opinion_action',{id:b.getAttribute('data-vid'),on:on},function(ok,msg,res){if(ok){paintO(b,on);if(res&&res.who)setWho(b.parentNode,'oa-who',res.who)}m.textContent=(ok?'✅ ':'❌ ')+msg})})});
+fetch(API+'opinion_actions').then(function(r){return r.ok?r.json():null}).then(function(all){if(all)document.querySelectorAll('.oa-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paintO(b,!!(d&&d.on));if(d&&d.who)setWho(b.parentNode,'oa-who',d.who)})}).catch(function(){});
 function paintS(b,on){b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');b.textContent=on?'⭐ 인상 깊은 영상 (별표됨)':'☆ 인상 깊은 영상'}
 document.querySelectorAll('.star-btn').forEach(function(b){b.addEventListener('click',function(){var on=!b.classList.contains('on'),m=b.parentNode.querySelector('.act-msg');m.textContent='저장 중…';
- post('star',{id:b.getAttribute('data-vid'),on:on},function(ok,msg){if(ok)paintS(b,on);m.textContent=(ok?'✅ ':'❌ ')+msg})})});
-fetch(API+'stars').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.star-btn').forEach(function(b){paintS(b,!!all[b.getAttribute('data-vid')])})}).catch(function(){});
-fetch(API+'actions').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.act-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paint(b,!!(d&&d.on));var p=b.parentNode.querySelector('.act-plan');if(p&&document.activeElement!==p&&!p.dataset.dirty)p.value=(d&&d.plan)||''})}).catch(function(){});
+ post('star',{id:b.getAttribute('data-vid'),on:on},function(ok,msg,res){if(ok){paintS(b,on);if(res&&res.who)setWho(b.parentNode,'star-who',res.who)}m.textContent=(ok?'✅ ':'❌ ')+msg})})});
+fetch(API+'stars').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.star-btn').forEach(function(b){var v=all[b.getAttribute('data-vid')];paintS(b,!!v);if(typeof v==='string')setWho(b.parentNode,'star-who',v)})}).catch(function(){});
+fetch(API+'actions').then(function(r){return r.json()}).then(function(all){document.querySelectorAll('.act-btn').forEach(function(b){var d=all[b.getAttribute('data-vid')];paint(b,!!(d&&d.on));if(d&&d.who)setWho(b.parentNode,'act-who',d.who);var p=b.parentNode.querySelector('.act-plan');if(p&&document.activeElement!==p&&!p.dataset.dirty)p.value=(d&&d.plan)||''})}).catch(function(){});
 })();</script>"""
 
 OP_CSS = "<style>.op{margin-top:14px;padding-top:10px;border-top:1px dashed var(--bd)}.op textarea{width:100%;min-height:70px;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit}.oa-row{margin-top:8px}.op .oa-btn{background:transparent;color:inherit;border-color:var(--bd)}.op .oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.oa-btn{font:inherit;margin-top:6px;padding:5px 14px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.oa-btn.on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}.op button{margin-top:6px;padding:6px 14px;border-radius:8px;border:1px solid var(--ac);background:var(--ac);color:#fff;cursor:pointer}.op-my{white-space:pre-wrap;background:var(--chip);border-radius:8px;padding:8px 10px}.op-ai{margin-top:8px;border-left:4px solid var(--ac);padding:6px 10px}.act-row{margin-top:12px;padding-top:8px;border-top:1px dashed var(--bd)}.act-plan{display:block;width:100%;min-height:48px;box-sizing:border-box;font:inherit;padding:7px 9px;margin-bottom:6px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:inherit;resize:vertical}.act-plan::placeholder{color:var(--mu);opacity:.75}.act-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}.act-btn.on{background:#e8590c;border-color:#e8590c;color:#fff;font-weight:600}.star-btn{font:inherit;padding:5px 14px;border-radius:99px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer;margin-left:6px}.star-btn.on{background:#f5b301;border-color:#f5b301;color:#222;font-weight:600}</style>"
@@ -215,33 +219,38 @@ def box(con, vid, extras=True, what="이 영상"):
     """영상 카드 맨 아래: ① 🎯 직접 해보기·⭐ 버튼(extras) ② 나의 의견(AI 의견 전까지는 항상 편집 가능) + 있으면 AI 의견 ③ 💬 의견 action 버튼."""
     row = ""
     if extras:
-        arow = con.execute("SELECT on_flag, plan FROM actions WHERE video_id=?", (vid,)).fetchone()
+        arow = con.execute("SELECT a.on_flag, a.plan, u.email AS who FROM actions a LEFT JOIN accounts u ON u.id=a.account_id WHERE a.video_id=?", (vid,)).fetchone()
         on = bool(arow and arow["on_flag"])
         plan = (arow["plan"] if arow else "") or ""
-        son = bool(_marked(con, "stars", vid))
+        awho = (arow["who"] if arow else "") or ""
+        srow = con.execute("SELECT s.on_flag, u.email AS who FROM stars s LEFT JOIN accounts u ON u.id=s.account_id WHERE s.video_id=?", (vid,)).fetchone()
+        son = bool(srow and srow["on_flag"])
+        swho = (srow["who"] if srow and son else "") or ""
         row = (f"<div class=act-row>"
                f"<textarea class=act-plan data-vid='{e(vid)}' rows=2 placeholder='무엇을 직접 해볼 것인가? 직접해보기를 누르면 이 내용이 저장됩니다.'>{e(plan)}</textarea>"
                f"<button type=button class='act-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
-               f"{'🎯 직접 해볼 것 (표시됨)' if on else '🎯 직접 해보기'}</button>"
+               f"{'🎯 직접 해볼 것 (표시됨)' if on else '🎯 직접 해보기'}</button> <span class='act-who meta'>{('👤 ' + e(awho)) if awho else ''}</span>"
                f"<button type=button class='star-btn{' on' if son else ''}' data-vid='{e(vid)}' aria-pressed={'true' if son else 'false'}>"
-               f"{'⭐ 인상 깊은 영상 (별표됨)' if son else '☆ 인상 깊은 영상'}</button> <span class='act-msg meta'></span>"
+               f"{'⭐ 인상 깊은 영상 (별표됨)' if son else '☆ 인상 깊은 영상'}</button> <span class='star-who meta'>{('👤 ' + e(swho)) if swho else ''}</span> <span class='act-msg meta'></span>"
                f"<a class=meta href='actions.html' style='margin-left:8px'>액션 페이지 ›</a><a class=meta href='highlights.html' style='margin-left:8px'>인상 깊은 영상 ›</a></div>")
-    o = get(con, vid)
+    o = con.execute("SELECT o.*, u.email AS who FROM opinions o LEFT JOIN accounts u ON u.id=o.account_id WHERE o.video_id=?", (vid,)).fetchone()
     my = (o["my_opinion"] if o else "") or ""
-    h = f"<div class=op data-vid='{e(vid)}'><b>💬 나의 의견</b><div class=op-body>"
+    owho = (o["who"] if o else "") or ""
+    h = f"<div class=op data-vid='{e(vid)}'><b>💬 나의 의견</b><span class='op-who meta'>{(' 👤 ' + e(owho)) if owho else ''}</span><div class=op-body>"
     if o and o["ai_reply"]:
         h += f"<div class=op-my>{e(my)}</div><div class=op-ai><b>🤖 AI 의견</b> <span class=meta>({e(o['ai_llm'] or '-')} · {e((o['ai_at'] or '')[:10])})</span><div style='white-space:pre-wrap'>{e(o['ai_reply'])}</div></div>"
     else:
         h += f"<textarea placeholder='{what}에 대한 내 생각을 적고 저장을 누르세요 (AI 의견은 다음 새벽에 달립니다)'>{e(my)}</textarea><button type=button class=op-save>저장</button> <span class='op-msg meta'></span>"
         if my: h += "<div class=meta>AI 의견 대기 중 — 다음 새벽 실행에서 달립니다. 그 전까지는 수정할 수 있습니다.</div>"
-    h += "</div>" + oa_button(vid, bool(_marked(con, "opinion_actions", vid))) + "</div>"
+    oarow = con.execute("SELECT oa.on_flag, u.email AS who FROM opinion_actions oa LEFT JOIN accounts u ON u.id=oa.account_id WHERE oa.video_id=?", (vid,)).fetchone()
+    h += "</div>" + oa_button(vid, bool(oarow and oarow["on_flag"]), (oarow["who"] if oarow else "") or "") + "</div>"
     import action_report as AR
     return AR.card_link(con, vid) + row + h
 
-def oa_button(vid, on):
+def oa_button(vid, on, who=""):
     """💬 의견 action 버튼(영상 카드, 홈·나와 AI 의견 목록에서 같이 씀). 동작은 OP_JS."""
     return (f"<div class=oa-row><button type=button class='oa-btn{' on' if on else ''}' data-vid='{e(vid)}' aria-pressed={'true' if on else 'false'}>"
-            f"{'💬 의견 action (표시됨)' if on else '💬 의견 action'}</button> <span class='oa-msg meta'></span></div>")
+            f"{'💬 의견 action (표시됨)' if on else '💬 의견 action'}</button> <span class='oa-who meta'>{('👤 ' + e(who)) if who else ''}</span> <span class='oa-msg meta'></span></div>")
 
 OI_CSS_BODY = """details.oi{border:1px solid var(--bd);border-radius:12px;padding:8px 12px;margin:10px 0;background:var(--card)}
 details.oi>summary{cursor:pointer;list-style:none}details.oi>summary::-webkit-details-marker{display:none}
@@ -256,13 +265,14 @@ LIST_CSS = ("""<style>
 .pager button.on{background:var(--ac);color:#fff;border-color:var(--ac)}.pager button:disabled{opacity:.4;cursor:default}
 """ + OI_CSS_BODY + "</style>")
 
-LIST_JS = """<script>(function(){
+LIST_JS = AUTH.JS + """<script>(function(){
 var items=[].slice.call(document.querySelectorAll('.oi')),box=document.getElementById('oi-list'),
- fA=document.getElementById('f-ai'),fT=document.getElementById('f-topic'),fR=document.getElementById('f-recent'),fP=document.getElementById('f-per'),
+ fA=document.getElementById('f-ai'),fT=document.getElementById('f-topic'),fW=document.getElementById('f-who'),fR=document.getElementById('f-recent'),fP=document.getElementById('f-per'),
  info=document.getElementById('oi-info'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[];
 function cutoff(days){var d=new Date();d.setDate(d.getDate()-days);return d.toISOString().slice(0,10)}
-function apply(){var a=fA.value,t=fT.value,r=fR.value,co=r==='all'?'':cutoff(+r);
+function apply(){var a=fA.value,t=fT.value,w=fW?fW.value:'all',r=fR.value,co=r==='all'?'':cutoff(+r);
  view=items.filter(function(x){if(a==='yes'&&x.dataset.ai!=='1')return false;if(a==='no'&&x.dataset.ai==='1')return false;
+  if(w!=='all'&&x.dataset.w!==w)return false;
   if(t!=='all'){var k=t.slice(0,2),v=t.slice(2);if(k==='c:'&&x.dataset.c!==v)return false;if(k==='s:'&&x.dataset.s!==v)return false}
   return !co||x.dataset.d>=co});render()}
 function render(){var per=+fP.value,n=view.length,pages=Math.max(1,Math.ceil(n/per));if(page>pages)page=pages;
@@ -273,7 +283,7 @@ function render(){var per=+fP.value,n=view.length,pages=Math.max(1,Math.ceil(n/p
  pg.forEach(function(p){p.innerHTML='';function btn(l,pn,dis,on){var q=document.createElement('button');q.textContent=l;q.disabled=dis;if(on)q.className='on';q.onclick=function(){page=pn;render();window.scrollTo(0,0)};p.appendChild(q)}
   btn('‹ 이전',page-1,page<=1);var lo=Math.max(1,page-3),hi=Math.min(pages,page+3);if(lo>1)btn('1',1,false,page===1);if(lo>2)p.appendChild(document.createTextNode('…'));
   for(var i=lo;i<=hi;i++)btn(String(i),i,false,i===page);if(hi<pages-1)p.appendChild(document.createTextNode('…'));if(hi<pages)btn(String(pages),pages,false,page===pages);btn('다음 ›',page+1,page>=pages)})}
-[fA,fT,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply()})();
+[fA,fT,fW,fR].forEach(function(s){if(s)s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply()})();
 </script>"""
 
 def _head(text, n=110):
@@ -281,9 +291,9 @@ def _head(text, n=110):
     t = " ".join((text or "").split())
     return t[:n] + ("…" if len(t) > n else "")
 
-OP_ROWS = ("""SELECT * FROM (SELECT o.*, v.title, v.channel, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS page FROM opinions o JOIN videos v ON v.id=o.video_id
-              UNION ALL SELECT o.*, r.title, r.source AS channel, '부자들' AS category, r.topic AS subtag, 'rich' AS page FROM opinions o JOIN rich_ideas r ON 'rich:'||r.id=o.video_id
-              UNION ALL SELECT o.*, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, 'todo' AS page FROM opinions o JOIN todos t ON t.id=o.video_id) """)
+OP_ROWS = ("""SELECT * FROM (SELECT o.*, u.email AS who, v.title, v.channel, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS page FROM opinions o LEFT JOIN accounts u ON u.id=o.account_id JOIN videos v ON v.id=o.video_id
+              UNION ALL SELECT o.*, u.email AS who, r.title, r.source AS channel, '부자들' AS category, r.topic AS subtag, 'rich' AS page FROM opinions o LEFT JOIN accounts u ON u.id=o.account_id JOIN rich_ideas r ON 'rich:'||r.id=o.video_id
+              UNION ALL SELECT o.*, u.email AS who, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, 'todo' AS page FROM opinions o LEFT JOIN accounts u ON u.id=o.account_id JOIN todos t ON t.id=o.video_id) """)
 
 
 def target(vid, page):
@@ -299,12 +309,13 @@ def _nosc(vid):
 def _item(r, filt=True, tag="", oa_on=False):
     """의견 한 항목(접힌 details). filt=True 이면 목록 페이지용 필터 속성과 hidden 을 붙인다."""
     has = bool(r["ai_reply"])
-    attrs = (f" hidden data-ai={1 if has else 0} data-d='{e((r['my_at'] or '0000')[:10])}' data-c='{e(r['category'] or '기타')}' data-s='{e((r['category'] or '기타') + '/' + (r['subtag'] or '기타'))}'") if filt else ""
+    who = r["who"] or ""
+    attrs = (f" hidden data-ai={1 if has else 0} data-w='{e(who)}' data-d='{e((r['my_at'] or '0000')[:10])}' data-c='{e(r['category'] or '기타')}' data-s='{e((r['category'] or '기타') + '/' + (r['subtag'] or '기타'))}'") if filt else ""
     hl = f" id='op-{e(r['video_id'])}' data-hl-item='opinion:{e(r['video_id'])}' data-hl-title='의견: {e(r['title'])}' data-hl-url='{e(target(r['video_id'], r['page'])[0])}'"
     return (f"<details class=oi{attrs}{hl}>"
-            f"<summary><b class=t><span class=no></span>{_nosc(r['video_id'])}{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{e((r['my_at'] or '')[:10])}</span>"
+            f"<summary><b class=t><span class=no></span>{_nosc(r['video_id'])}{e(r['title'])}</b><span class='bd{' ok' if has else ''}'>{'🤖 AI 의견 있음' if has else '⏳ AI 의견 대기'}</span> {tag}<span class=meta>{('👤 ' + e(who) + ' · ') if who else ''}{e((r['my_at'] or '')[:10])}</span>"
             f"<div class=cl>💬 {e(_head(r['my_opinion']))}</div>" + (f"<div class='cl ai'>🤖 {e(_head(r['ai_reply']))}</div>" if has else "") + "</summary>"
-            f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · 내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{e(target(r['video_id'], r['page'])[0])}'>{target(r['video_id'], r['page'])[1]} 가기 ›</a></div>"
+            f"<div class=meta style='margin-top:8px'>📺 {e(r['channel'] or '')} · {e(r['category'] or '')}/{e(r['subtag'] or '')} · {('👤 ' + e(who) + ' · ') if who else ''}내 의견 {e((r['my_at'] or '').replace('T', ' '))} · <a href='{e(target(r['video_id'], r['page'])[0])}'>{target(r['video_id'], r['page'])[1]} 가기 ›</a></div>"
             f"<p><b>💬 나의 의견</b></p><div class=op-my style='white-space:pre-wrap'>{e(r['my_opinion'])}</div>"
             + (f"<p><b>🤖 AI 의견</b> <span class=meta>({e(r['ai_llm'] or '-')} · {e((r['ai_at'] or '')[:10])})</span></p><div class=op-ai style='white-space:pre-wrap'>{e(r['ai_reply'])}</div>"
                if has else "<p class=meta>🤖 AI 의견은 다음 새벽 실행에서 달립니다.</p>") + oa_button(r["video_id"], oa_on) + "</details>")
@@ -344,9 +355,14 @@ def build(con):
     ai = f"<option value=all>모두 ({len(rows)})</option><option value=yes>AI 의견 있는 것 ({n_ai})</option><option value=no>AI 의견 없는 것 ({len(rows) - n_ai})</option>"
     oa = _oa_on(con)
     items = "".join(_item(r, oa_on=r["video_id"] in oa) for r in rows)
+    who_opts = "<option value=all>모두</option>" + "".join(
+        f"<option value='{e(v)}'>{e(lbl)} ({sum(1 for r in rows if r['who'] == v)})</option>" for v, lbl in AUTH.who_options(con, [r["who"] for r in rows])
+    )
     body = (f"<h1>💬 나와 AI 의견</h1><p class=meta>내가 남긴 의견 {len(rows)}개 · AI 의견 달림 {n_ai}개 · 대기 {len(rows) - n_ai}개 · 내가 저장한 날짜 최신순 · 항목을 누르면 펼쳐집니다 · <a href='index.html'>🏠 홈</a> · 의견은 각 날짜 리포트나 <a href='browse.html'>🗂️ 날짜·주제별 보기</a>의 영상 카드 맨 아래에서 씁니다</p>")
     if not rows: body += "<p class=meta>아직 남긴 의견이 없습니다. 영상 카드 맨 아래 칸에 의견을 적고 저장하면 여기에 나타납니다.</p>"
     body += (f"<div class=bar><label>🤖 AI 의견 <select id=f-ai>{ai}</select></label><label>🏷️ 주제 <select id=f-topic>{topic}</select></label>"
+             f"<label>👤 Who <select id=f-who>{who_opts}</select></label>"
              f"<label>📅 기간 <select id=f-recent>{recent}</select></label><label>📄 한 페이지 <select id=f-per>{per}</select></label></div>"
              f"<p class=meta id=oi-info></p><div class=pager id=pg-top></div><div id=oi-list>{items}</div><div class=pager id=pg-bot></div>")
-    (R.OUT / "opinions.html").write_text(R.page("나와 AI 의견", OP_CSS + LIST_CSS + body + LIST_JS + OP_JS, "💬"), encoding="utf-8")
+    import markers
+    (R.OUT / "opinions.html").write_text(R.page("나와 AI 의견", OP_CSS + LIST_CSS + body + LIST_JS + OP_JS + markers.assets("opinions"), "💬"), encoding="utf-8")

@@ -89,6 +89,22 @@ CREATE TABLE IF NOT EXISTS text_markers(      -- 홈·일일 리포트 본문 �
   created_at TEXT, updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_markers_item ON text_markers(item_key);
+CREATE TABLE IF NOT EXISTS accounts(          -- 로그인 계정(auth.py): 이메일 + scrypt 해시. 가입 때의 접속 정보(IP·브라우저·언어·시간대 등)를 함께 남긴다
+  id TEXT PRIMARY KEY, email TEXT UNIQUE, pw_hash TEXT, created_at TEXT,
+  signup_ip TEXT, signup_forwarded TEXT, signup_ua TEXT, signup_lang TEXT, signup_referer TEXT, signup_origin TEXT, signup_host TEXT, signup_info TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions(          -- 로그인 쿠키(만료 없음). 쿠키 값 자체가 아니라 sha256 해시만 저장
+  token_hash TEXT PRIMARY KEY, account_id TEXT, created_at TEXT, ip TEXT, ua TEXT, last_seen TEXT, last_ip TEXT, login_count INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS login_log(         -- 가입·비밀번호 로그인·쿠키 로그인·실패·로그아웃을 모두 차곡차곡 쌓는다(지우지 않음)
+  id TEXT PRIMARY KEY, ts TEXT, account_id TEXT, email TEXT, method TEXT, ok INTEGER, reason TEXT,
+  ip TEXT, forwarded TEXT, ua TEXT, lang TEXT, referer TEXT, origin TEXT, host TEXT, info TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_login_log_acct ON login_log(account_id, ts);
+CREATE TABLE IF NOT EXISTS input_log(         -- 누가(account_id) 어떤 입력을 했는가: 웹에서 저장된 모든 입력 1건 = 1행 (id = inbox 이벤트 id)
+  id TEXT PRIMARY KEY, ts TEXT, account_id TEXT, email TEXT, type TEXT, vid TEXT, ip TEXT, forwarded TEXT, ua TEXT, referer TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_input_log_acct ON input_log(account_id, ts);
 CREATE INDEX IF NOT EXISTS idx_runs_video ON analysis_runs(video_id);
 CREATE INDEX IF NOT EXISTS idx_checks_due ON checks(status, check_date);
 CREATE INDEX IF NOT EXISTS idx_videos_date ON videos(processed_date);
@@ -104,10 +120,15 @@ def connect():
         if name not in cols:                           # 기존 DB 마이그레이션
             db.execute(f"ALTER TABLE videos ADD COLUMN {name} {typ}")
     ccols = {r[1] for r in db.execute("PRAGMA table_info(checks)")}
-    for name in ("rationale", "created_at", "if_right", "if_wrong", "since_upload"):   # 예상이 맞을 때/틀릴 때 행동, 업로드 시점→확인일 변화
+    for name in ("rationale", "created_at", "if_right", "if_wrong", "since_upload", "llm"):   # 예상이 맞을 때/틀릴 때 행동, 업로드 시점→확인일 변화, 판정 AI 모델
         if name not in ccols: db.execute(f"ALTER TABLE checks ADD COLUMN {name} TEXT")
-    for tbl, col in (("indicator_values", "llm"), ("macro_daily", "llm"), ("rich_ideas", "pub_date"), ("rich_ideas", "tier"), ("action_reports", "status"), ("action_reports", "status_at")):          # 어떤 AI(엔진 · 모델)가 만든 값인가
+    for tbl, col in (("indicator_values", "llm"), ("macro_daily", "llm"), ("text_markers", "account_id"), ("accounts", "provider"), ("accounts", "google_sub"),
+                     ("opinions", "account_id"), ("actions", "account_id"), ("opinion_actions", "account_id"), ("stars", "account_id"), ("check_stars", "account_id"), ("action_reports", "account_id"),
+                     ("rich_ideas", "pub_date"), ("rich_ideas", "tier"), ("action_reports", "status"), ("action_reports", "status_at")):          # 어떤 AI(엔진 · 모델)가 만든 값인가 / 누가 입력했는가
         if col not in {r[1] for r in db.execute(f"PRAGMA table_info({tbl})")}: db.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} TEXT")
+    if "is_super" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+        db.execute("ALTER TABLE accounts ADD COLUMN is_super INTEGER DEFAULT 0")
+        db.execute("UPDATE accounts SET is_super=1 WHERE lower(email)='cheoljoo@gmail.com'")
     icols = {r[1] for r in db.execute("PRAGMA table_info(indicators)")}
     for name in ("source", "symbol", "mapped_at", "alias_of", "enrich_llm", "map_llm"):
         if name not in icols: db.execute(f"ALTER TABLE indicators ADD COLUMN {name} TEXT")

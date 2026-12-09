@@ -2,6 +2,7 @@
 액션은 두 종류 — 🎬 동영상('🎯 직접 해보기', 표 actions) / 💬 나의 의견('의견 action', 표 opinion_actions). 주제·종류·처리 여부·페이지당 개수를 골라 본다.
 저장은 opinion_server.py -> 각 표 (경로: 동영상 /action*, 의견 /opinion_action*)."""
 from html import escape as e
+import auth as AUTH
 import db as D
 import opinions as O
 
@@ -18,19 +19,19 @@ CSS = """<style>
 .rpb{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:0 9px;margin-right:6px;color:#fff;background:#1971c2}.ar-row{margin-top:6px}.ac button.ar-btn{border-color:#1971c2;color:#1971c2}.ac button.ar-btn.on{background:#1971c2;color:#fff}.ac button[hidden]{display:none}
 </style>"""
 
-JS = """<script>(function(){
-var API='api/',TK='ytwl_token';
-function tok(){try{return localStorage.getItem(TK)||''}catch(x){return ''}}
-function post(path,body,msg,cb){var t=tok();if(!t){t=prompt('저장용 비밀 토큰을 입력하세요 (한 번만 입력하면 이 브라우저에 기억됩니다)')||'';if(!t)return;try{localStorage.setItem(TK,t)}catch(x){}}
+JS = AUTH.JS + """<script>(function(){
+var API='api/';
+function post(path,body,msg,cb){
  msg.textContent='저장 중…';
- fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':t},body:JSON.stringify(body)}).then(function(r){return r.json().then(function(j){return[r.status,j]})}).then(function(p){
-  if(p[0]==401){try{localStorage.removeItem(TK)}catch(x){}msg.textContent='❌ 토큰이 맞지 않습니다. 다시 눌러 입력하세요';return}
+ ytwlFetch(API+path,body).then(function(p){
+  if(p[0]==401){msg.textContent='❌ 로그인이 필요합니다';return}
   msg.textContent=(p[1].ok?'✅ ':'❌ ')+p[1].message;if(p[1].ok&&cb)cb()}).catch(function(){msg.textContent='❌ 저장 서버에 연결하지 못했습니다'})}
 var items=[].slice.call(document.querySelectorAll('.ac')),
- fT=document.getElementById('f-topic'),fK=document.getElementById('f-type'),fD=document.getElementById('f-done'),fP=document.getElementById('f-per'),
+ fT=document.getElementById('f-topic'),fK=document.getElementById('f-type'),fD=document.getElementById('f-done'),fW=document.getElementById('f-who'),fP=document.getElementById('f-per'),
  fR=document.getElementById('f-report'),info=document.getElementById('ac-info'),pg=[document.getElementById('pg-top'),document.getElementById('pg-bot')],page=1,view=[];
-function apply(){var t=fT.value,k=fK.value,d=fD.value,rp=fR.value;
+function apply(){var t=fT.value,k=fK.value,d=fD.value,w=fW?fW.value:'all',rp=fR.value;
  view=items.filter(function(x){if(k!=='all'&&x.dataset.k!==k)return false;if(d!=='all'&&x.dataset.done!==d)return false;
+  if(w!=='all'&&x.dataset.w!==w)return false;
   if(rp==='yes'&&x.dataset.rp!=='yes')return false;if(rp==='no'&&x.dataset.rp==='yes')return false;if(rp==='wait'&&x.dataset.rp!=='wait')return false;
   if(t!=='all'){var a=t.slice(0,2),v=t.slice(2);if(a==='c:'&&x.dataset.c!==v)return false;if(a==='s:'&&x.dataset.s!==v)return false}return true});render()}
 function render(){var per=+fP.value,n=view.length,pages=Math.max(1,Math.ceil(n/per));if(page>pages)page=pages;
@@ -62,7 +63,7 @@ items.forEach(function(x){var b=x.querySelector('.ar-btn');if(!b)return;b.onclic
   if(!tas.some(function(t){return (t.dataset.saved||'').trim()})){msg.textContent="❌ 먼저 '직접 해보고 느낀 점' 칸에 질문이나 요청을 쓰고 저장을 누르세요";x.querySelector('textarea').focus();return}}
  post('action_report',{id:vid,on:on},x.querySelector('.ac-msg'),function(){paintR(vid,on?'wait':'none')})}});
 fetch(API+'action_reports').then(function(r){return r.ok?r.json():null}).then(function(all){if(!all)return;Object.keys(all).forEach(function(v){paintR(v,all[v].state,all[v].path)});apply()}).catch(function(){});
-[fT,fK,fD,fR].forEach(function(s){s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
+[fT,fK,fD,fW,fR].forEach(function(s){if(s)s.onchange=function(){page=1;apply()}});fP.onchange=function(){page=1;render()};apply();
 // 페이지가 낡았을 수 있으니 서버의 최신 상태를 받아 맞춘다
 function syncPlan(x,plan){var box=x.querySelector('.ac-plan'),p=(plan||'').trim();
  if(!p){if(box)box.remove();return}
@@ -75,12 +76,12 @@ function syncPlan(x,plan){var box=x.querySelector('.ac-plan'),p=(plan||'').trim(
 
 def rows(con):
     """표시가 켜진 액션 전부(두 종류), 표시한 최신순. 의견 액션은 의견이 남아 있는 것만."""
-    out = [dict(r, kind="video") for r in con.execute("""SELECT a.*, v.title, v.channel, v.category, v.subtag, v.one_liner, COALESCE(v.run_id, v.processed_date) AS page
-              FROM actions a JOIN videos v ON v.id=a.video_id WHERE a.on_flag=1""")]
-    out += [dict(r, kind="video") for r in con.execute("""SELECT a.*, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, t.summary AS one_liner, 'todo' AS page
-              FROM actions a JOIN todos t ON t.id=a.video_id WHERE a.on_flag=1""")]
+    out = [dict(r, kind="video") for r in con.execute("""SELECT a.*, u.email AS who, v.title, v.channel, v.category, v.subtag, v.one_liner, COALESCE(v.run_id, v.processed_date) AS page
+              FROM actions a LEFT JOIN accounts u ON u.id=a.account_id JOIN videos v ON v.id=a.video_id WHERE a.on_flag=1""")]
+    out += [dict(r, kind="video") for r in con.execute("""SELECT a.*, u.email AS who, t.title, 'TODO' AS channel, 'TODO' AS category, t.category AS subtag, t.summary AS one_liner, 'todo' AS page
+              FROM actions a LEFT JOIN accounts u ON u.id=a.account_id JOIN todos t ON t.id=a.video_id WHERE a.on_flag=1""")]
     ops = {r["video_id"]: r for r in con.execute(O.OP_ROWS + "WHERE my_opinion IS NOT NULL AND my_opinion<>''")}
-    for a in con.execute("SELECT * FROM opinion_actions WHERE on_flag=1"):
+    for a in con.execute("SELECT oa.*, u.email AS who FROM opinion_actions oa LEFT JOIN accounts u ON u.id=oa.account_id WHERE oa.on_flag=1"):
         o = ops.get(a["video_id"])
         if o: out.append(dict(a, kind="opinion", title=o["title"], channel=o["channel"], category=o["category"], subtag=o["subtag"], page=o["page"],
                               my_opinion=o["my_opinion"], ai_reply=o["ai_reply"], ai_llm=o["ai_llm"]))
@@ -105,9 +106,10 @@ def _item(r, rep=None):
         content = f"<div style='margin:6px 0'>{e(r['one_liner'] or '')}</div>"
         plan = (r.get("plan") or "").strip()
         if plan: content += f"<div class=ac-plan><b>🎯 무엇을 직접 해볼 것인가</b><div style='white-space:pre-wrap'>{e(plan)}</div></div>"
-    return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-rp={'yes' if st == 'done' else 'wait' if st == 'wait' else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
+    who = r.get("who") or ""
+    return (f"<div class='ac k-{r['kind']}{' done' if done else ''}' hidden data-vid='{e(vid)}' data-k={r['kind']} data-done={'yes' if done else 'no'} data-w='{e(who)}' data-rp={'yes' if st == 'done' else 'wait' if st == 'wait' else 'no'} data-c='{e(cat)}' data-s='{e(cat + '/' + sub)}'>"
             f"<span class=ty>{'💬 나의 의견' if op else '📝 TODO' if vid.startswith('todo:') else '🎬 동영상'}</span>{badge}{R.nosc(vid)}<b><span class=no></span>{e(r['title'])}</b>"
-            f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · 표시 {e((r['on_at'] or '').replace('T', ' '))}"
+            f"<div class=meta>📺 {e(r['channel'] or '')} · {e(cat)}/{e(sub)} · {('👤 ' + e(who) + ' · ') if who else ''}표시 {e((r['on_at'] or '').replace('T', ' '))}"
             + (f" · 처리완료 {e((r['done_at'] or '')[:10])}" if done else "") + f" · {link}</div>{content}"
             f"<textarea placeholder='직접 해보고 느낀 점·결과를 적고 저장을 누르세요. 액션 보고서를 만들려면 더 알고 싶은 질문·요청도 여기에 적고 저장한 뒤 생성 버튼을 누르세요'>{e(r['comment'] or '')}</textarea>"
             f"<button type=button class=ac-save>저장</button>"
@@ -145,9 +147,13 @@ def build(con):
     states = [AR.state(reps.get(r['video_id'])) for r in items]
     n_rep, n_wait = states.count('done'), states.count('wait')
     if items:
+        who_opts = "<option value=all>모두</option>" + "".join(
+            f"<option value='{e(v)}'>{e(lbl)} ({sum(1 for r in items if (r.get('who') or '') == v)})</option>" for v, lbl in AUTH.who_options(con, [r.get("who") for r in items])
+        )
         body += (f"<div class=bar><label>🏷️ 주제 <select id=f-topic>{_options(con, items)}</select></label>"
                  f"<label>🧩 Action Type <select id=f-type><option value=all>모두 ({len(items)})</option><option value=video>🎬 동영상 ({nv})</option><option value=opinion>💬 나의 의견 ({len(items) - nv})</option></select></label>"
                  f"<label>✅ Action Done <select id=f-done><option value=all>모두 ({len(items)})</option><option value=yes>처리완료 ({nd})</option><option value=no>처리 전 ({len(items) - nd})</option></select></label>"
+                 f"<label>👤 Who <select id=f-who>{who_opts}</select></label>"
                  f"<label>📑 액션 보고서 <select id=f-report><option value=all>모두 ({len(items)})</option><option value=yes>있는 것 ({n_rep})</option><option value=no>없는 것 ({len(items) - n_rep})</option><option value=wait>생성 대기 ({n_wait})</option></select></label>"
                  f"<label>📄 한 페이지 <select id=f-per>{per}</select></label></div>"
                  "<p class=meta id=ac-info></p><div class=pager id=pg-top></div>" + "".join(_item(r, reps.get(r['video_id'])) for r in items) + "<div class=pager id=pg-bot></div>" + JS)

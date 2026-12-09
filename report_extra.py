@@ -67,19 +67,21 @@ def _light(c):
     if c["status"] in LIGHT: return LIGHT[c["status"]]
     return ("🟠", "확인 필요") if c["check_date"] < D.today() else ("⏳", "대기")
 
-def _rows(rows, done=None, filt=False, attr=None, vscore=None):
+def _rows(rows, done=None, filt=False, attr=None, vscore=None, cwho=None, hl_page="checks_done.html"):
     """확인 항목 표 — 대기/완료 모두 같은 열: 신호등, 확인일, 대상, 예상, 출처 영상, 확인한 날·결과·의견."""
     h = f"<table class=num{' id=ck' if filt else ''}><tr><th>신호<th>📅 확인일<th>🎯 대상<th>🔎 확인할 것 / 영상의 예상<th>🎬 출처 영상<th>✅ 확인한 날 · 결과 · 의견</tr>"
     for c in rows:
         ic, tx = _light(c)
         if c["checked_at"]:
-            res = f"<b>{e(c['checked_at'][:10])}</b><br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> <span class=meta>{e(c['reason'] or '')}</span>"
+            res = f"<b>{e(c['checked_at'][:10])}</b> <span class=meta>🤖 {e(c['llm'] or '-')}</span><br>{e(c['result'] or '')}{('<br><span class=meta>📈 업로드→확인일 변화: ' + e(c['since_upload']) + '</span>') if c['since_upload'] else ''}<br><i>{e(c['opinion'] or '')}</i> <span class=meta>{e(c['reason'] or '')}</span>"
         else: res = "<span class=meta>아직 확인 전</span>" + (f"<br><span class=meta>{e(c['reason'])}</span>" if c["reason"] else "")
-        at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}' data-f-star='{checkstar.flag(c['id'])}'") if filt else ""
+        ws = sorted((cwho or {}).get(str(c["id"]), ()))
+        at = (f" hidden data-st='{e(c['status'])}' data-d='{e((c['checked_at'] or '')[:10])}' data-c='{e(c['category'] or '기타')}' data-s='{e((c['category'] or '기타') + '/' + (c['subtag'] or '기타'))}' data-f-star='{checkstar.flag(c['id'])}' data-w='{e('|'.join(ws))}'") if filt else ""
         vs = (vscore or {}).get(c["video_id"])
         if at and vscore is not None: at += f" data-sc='{'' if vs is None else vs}'"
         vtx = f"<br><span class=meta>🎯 영상 적중 {vs}점</span>" if vs is not None else ""
-        h += f"<tr{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span>{checkstar.button(c['id'])}<td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}{vtx}<td>{res}</tr>"
+        hl = f" id='ck-{c['id']}' data-hl-item='check:{c['id']}' data-hl-title='확인 항목: {e(c['target'])}' data-hl-url='{hl_page}#ck-{c['id']}'"
+        h += f"<tr{hl}{attr(c) if attr else at}><td style='text-align:center;font-size:20px' title='{tx}'>{ic}<br><span class=meta style='font-size:11px'>{tx}</span>{checkstar.button(c['id'])}<td>{e(c['check_date'])}<td>{KIND_ICON.get(c['kind'], '')} {e(c['target'])}<td>{e(c['what_to_check'])}<br><span class=meta>예상: {e(c['expectation'])}</span>{('<br><span class=meta>근거: ' + e(c['rationale']) + '</span>') if c['rationale'] else ''}{('<br><span class=meta>🟢 예상이 맞을 때: ' + e(c['if_right']) + '</span>') if c['if_right'] else ''}{('<br><span class=meta>🔴 예상이 틀릴 때: ' + e(c['if_wrong']) + '</span>') if c['if_wrong'] else ''}<td>{_vlink(c)}{vtx}<td>{res}</tr>"
     return h + "</table>"
 
 SEL = "SELECT c.*, v.title, v.category, v.subtag, COALESCE(v.run_id, v.processed_date) AS processed_date FROM checks c LEFT JOIN videos v ON v.id=c.video_id"
@@ -95,8 +97,9 @@ def _count_table(con, only_pending):
     if not only_pending: rows += f"<tr><td>확인한 것 합계<td align=right>{total - n.get('pending', 0):,}개</tr>"
     return f"<section class=card><h3>🔢 개수</h3><table>{rows}</table></section>"
 
-def _done_filter(dn):
-    """확인한 것 페이지의 선택 칸(주제·신호·기간). 옵션 글자 뒤의 '(개수)-오늘 확인된 개수' 는 JS 가 붙인다."""
+def _done_filter(dn, con, cwho):
+    """확인한 것 페이지의 선택 칸(주제·신호·기간·Who). 옵션 글자 뒤의 '(개수)-오늘 확인된 개수' 는 JS 가 붙인다."""
+    import auth as AUTH
     cats, subs = {}, {}
     for r in dn:
         c, sb = r["category"] or "기타", r["subtag"] or "기타"
@@ -109,9 +112,10 @@ def _done_filter(dn):
         for sb in sorted(subs[c], key=lambda k: (-subs[c][k], k)): topic += opt(f"s:{c}/{sb}", f"\u00a0\u00a0└ {sb}")
     sig = opt("all", "모두") + "".join(opt(k, f"{ic} {tx}") for k, (ic, tx) in LIGHT.items())
     star = opt("all", "모두") + "".join(opt(v, t) for v, t in checkstar.FILTER)
+    who = opt("all", "모두") + "".join(opt(v, lbl) for v, lbl in AUTH.who_options(con, [w for ws in cwho.values() for w in ws]))
     rec = opt("all", "모두") + "".join(opt(d, t) for d, t in ((0, "오늘"), (7, "최근 1주일"), (30, "최근 1개월"), (90, "최근 3개월"), (180, "최근 6개월"), (365, "최근 1년")))
     return (f"<div class=bar><label>🏷️ 주제 <select class=fk data-k=t id=f-topic>{topic}</select></label><label>🚦 신호 <select class=fk data-k=s id=f-sig>{sig}</select></label><label>⭐ 별표 <select class=fk data-k=m id=f-star>{star}</select></label>"
-            f"<label>📅 기간(확인한 날) <select class=fk data-k=r id=f-recent>{rec}</select></label>{S.range_inputs('fk-num')}</div>")
+            f"<label>👤 Who <select class=fk data-k=w id=f-who>{who}</select></label><label>📅 기간(확인한 날) <select class=fk data-k=r id=f-recent>{rec}</select></label>{S.range_inputs('fk-num')}</div>")
 
 _DONE_JS = """<script>(function(){
 var rows=[].slice.call(document.querySelectorAll('#ck tr[data-st]')),sels=[].slice.call(document.querySelectorAll('select.fk')),info=document.getElementById('ck-info');
@@ -122,6 +126,7 @@ function match(x,k,v){if(v==='all')return true;
  if(k==='t'){var p=v.slice(0,2),q=v.slice(2);return p==='c:'?x.dataset.c===q:x.dataset.s===q}
  if(k==='s')return x.dataset.st===v;
  if(k==='m')return x.getAttribute('data-f-star')===v;
+ if(k==='w')return (x.dataset.w||'').split('|').indexOf(v)>=0;
  return x.dataset.d>=co(v)}
 function recount(){sels.forEach(function(s){var k=s.dataset.k;[].forEach.call(s.options,function(o){var n=0,m=0;rows.forEach(function(x){if(match(x,k,o.value)){n++;if(x.dataset.d===td)m++}});o.textContent=o.dataset.l+' ('+n+')-'+m})})}
 recount();
@@ -139,28 +144,31 @@ def build_checks(con):
     pend = con.execute(SEL + " WHERE c.status='pending' ORDER BY c.check_date, c.id").fetchall()
     due = [c for c in pend if c["check_date"] < today]          # 당일 항목은 다음 새벽에 확인
     body = f"<h1>⏳ 앞으로 확인할 것</h1><p class=meta>미확인 {len(pend)}개 · 그중 지금 확인할 시점이 된 것 <b>{len(due)}개</b>(오래된 것부터 한 번 실행에 {autocheck.per_run()}개씩 확인) · <a href='index.html'>🏠 홈</a> · <a href='checks_done.html'>확인한 것 ›</a> · <a href='indicators.html'>지표 ›</a></p>" + LEGEND
-    import listfilter as LF
+    import auth as AUTH, listfilter as LF
+    cwho = AUTH.who_of_checks(con)
     state = lambda c: "due" if c["check_date"] < today else "wait"
-    attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타", star=checkstar.flag(c["id"]))
+    attr = lambda c: LF.item(c["check_date"], topic=LF.topic_values(c["category"], c["subtag"]), state=state(c), kind=c["kind"] or "기타", star=checkstar.flag(c["id"]), who=sorted(cwho.get(str(c["id"]), ())))
     body += LF.bar([("star", "⭐ 별표", checkstar.FILTER),
                     ("topic", "🏷️ 주제", LF.topics([(c["category"], c["subtag"]) for c in pend], CAT_ORDER, CAT_ICON)),
                     ("state", "🚦 상태", [("due", "🟠 지금 확인 필요"), ("wait", "⏳ 대기")]),
-                    ("kind", "🎯 대상 종류", [(k, f"{KIND_ICON.get(k, '')} {k}") for k, _ in LF.counted(c["kind"] or "기타" for c in pend)])],
+                    ("kind", "🎯 대상 종류", [(k, f"{KIND_ICON.get(k, '')} {k}") for k, _ in LF.counted(c["kind"] or "기타" for c in pend)]),
+                    ("who", "👤 Who", AUTH.who_options(con, [w for ws in cwho.values() for w in ws]))],
                    date_label="확인일", ahead=True, sort=(("asc", "확인일 빠른 순"), ("desc", "확인일 늦은 순")))
-    body += f"<section class='card'>{_rows(pend, attr=attr) if pend else '<p class=meta>없습니다.</p>'}</section>" + LF.tail()
+    import markers
+    body += f"<section class='card'>{_rows(pend, attr=attr, hl_page='checks_pending.html') if pend else '<p class=meta>없습니다.</p>'}</section>" + LF.tail()
     body += _count_table(con, True)
-    (OUT / "checks_pending.html").write_text(page("앞으로 확인할 것", body, "⏳"), encoding="utf-8")
+    (OUT / "checks_pending.html").write_text(page("앞으로 확인할 것", body + markers.assets("checks_pending"), "⏳"), encoding="utf-8")
     dn = con.execute(SEL + " WHERE c.status!='pending' ORDER BY c.checked_at DESC, c.id").fetchall()
     body = f"<h1>✅ 확인한 것</h1><p class=meta>확인 {len(dn)}개 · 확인한 날짜 최신순 · 선택 칸 옆 숫자는 (해당 개수)-오늘 확인된 개수 · <a href='index.html'>🏠 홈</a> · <a href='checks_pending.html'>‹ 앞으로 확인할 것</a></p>" + LEGEND
     per_video = S.by_video(con)
     body += S.summary(S.tally(per_video, list(per_video)))
     vscore = {vid: S.score(t, 1)[0] for vid, t in per_video.items()}
     body += "<p class=meta>‘적중 점수 이상·이하’는 항목이 나온 <b>출처 영상</b>의 적중 점수(그 영상의 판정 결과 전체)로 거릅니다.</p>"
-    body += _done_filter(dn)
-    body += f"<p class=meta id=ck-info></p><section class=card>{_rows(dn, filt=True, vscore=vscore) if dn else '<p class=meta>아직 없습니다.</p>'}</section>"
+    body += _done_filter(dn, con, cwho)
+    body += f"<p class=meta id=ck-info></p><section class=card>{_rows(dn, filt=True, vscore=vscore, cwho=cwho) if dn else '<p class=meta>아직 없습니다.</p>'}</section>"
     body += _count_table(con, False)
     import opinions as OPN
-    (OUT / "checks_done.html").write_text(page("확인한 것", OPN.LIST_CSS + body + _DONE_JS, "✅"), encoding="utf-8")
+    (OUT / "checks_done.html").write_text(page("확인한 것", OPN.LIST_CSS + body + _DONE_JS + markers.assets("checks_done"), "✅"), encoding="utf-8")
 
 def _fmt(v): return "-" if v is None else (f"{v:,.2f}".rstrip("0").rstrip("."))
 
