@@ -313,6 +313,7 @@ def how_block():
                          ("daynews.html", "📰 날짜별 큰 경제 사건", "하루에 한국·해외 1개씩, 지역·분류·기간 선택"),
                          ("browse.html", "🗂️ 날짜·주제별 보기", "업로드일 최신순, 주제·기간·페이지 크기 선택"),
                          ("tags.html", "🏷️ 태그별 보기", "카테고리 → 주제 → 태그 계층, 태그 여러 개로 좁히기"),
+                         ("guide.html", "📘 서비스 가이드", "서비스 소개·사이트 맵 스냅샷·항목별 설명·등록 정보"),
                          ("watchlater.json", "🧾 전체 데이터", "JSON")])]
     def tile(x):
         u, t, d = x[:3]; sub = len(x) > 3
@@ -354,7 +355,7 @@ def build_all(con):
               "<li><b><a href='markers.html'>본문 문장 형광펜 &amp; 형광펜 모음</a></b></li>"
               "<li><b><a href='actions.html'>액션 실행 계획('무엇을 직접 해볼 것인가') 입력란 추가</a></b></li>"
               "</ul></div>")
-    body = notice + f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='markers.html'>🖍️ 형광펜</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='todo.html'>📝 TODO</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
+    body = notice + f"<h1>▶️ {e(role.label())} YouTube 나중에 볼 동영상 리포트</h1><p class=meta><a href='checks_pending.html'>⏳ 앞으로 확인할 것</a> · <a href='checks_done.html'>✅ 확인한 것</a> · <a href='indicators.html'>📊 지표</a> · <a href='indicator_trends.html'>📉 지표 추이</a> · <a href='stats.html'>📈 시청 성향</a> · <a href='highlights.html'>⭐ 인상 깊은 영상</a> · <a href='markers.html'>🖍️ 형광펜</a> · <a href='browse.html'>🗂️ 날짜·주제별 보기</a> · <a href='tags.html'>🏷️ 태그별 보기</a> · <a href='newbiz.html'>💡 New Business</a> · <a href='seodaeri.html'>📺 서대리TV 투자 방식</a> · <a href='kimyoungik.html'>🎓 김영익 교수 투자 방식</a> · <a href='seojunsik.html'>🏛️ 서준식 교수 투자 방식</a> · <a href='leading.html'>🧭 선행지수 정리</a> · <a href='linkage.html'>🔗 지표 연결(복합지수)</a> · <a href='daynews.html'>📰 큰 경제 사건</a> · <a href='rich.html'>💰 부자들</a> · <a href='opinions.html'>💬 나와 AI 의견</a> · <a href='actions.html'>🎯 액션</a> · <a href='action_report_list.html'>📑 액션 보고서</a> · <a href='todo.html'>📝 TODO</a> · <a href='guide.html'>📘 가이드</a> · <a href='watchlater.json'>전체 데이터(JSON)</a> · <a href='/'>홈</a></p>"
     import search
     body = body.replace("</h1>", "</h1>" + search.widget(), 1)      # 제목 바로 아래 검색창
     body += how_block()
@@ -394,4 +395,5 @@ def build_all(con):
     import actions; actions.build(con)
     markers.build(con)
     todo.build(con)
+    import guide; guide.build(con)
     print(f"리포트 생성: {OUT.resolve()}/index.html ({len(days)}일)", flush=True)
