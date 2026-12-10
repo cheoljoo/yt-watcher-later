@@ -17,7 +17,7 @@
 ② scp 로 닫힌 파일을 가져온다. ③ 이벤트 id 로 중복을 걸러 시각순(같은 초는 쌓인 순서)으로 opinions.py 의 저장 함수로 DB 에 반영한다(그래서 'AI 의견이 달린 항목은 수정 불가' 규칙이 그대로 적용되고, 거부된 것은 표 inbox_applied 에 사유가 남는다).
 ④ DB commit 이 끝난 뒤에만 ssh `inbox.py ack 이름…` 으로 서비스 서버의 그 파일을 지운다. 중간에 끊겨도 다음 실행이 같은 파일을 다시 받아 중복 없이 이어 반영한다."""
 import json, pathlib, re, shlex, shutil, subprocess, sys, tempfile
-import auth as AU, db as D, marketdata as M, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK
+import auth as AU, db as D, marketdata as M, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK, mytodo as MT
 
 NAME = re.compile(r"^inbox-[0-9T:-]+-[0-9a-f]+\.jsonl$")
 
@@ -101,6 +101,7 @@ def apply_event(con, ev):
     if t == "comment_ai": return C.request_ai(con, vid)
     if t == "marker": return MK.save(con, vid, ev.get("text") or "{}")
     if t == "marker_delete": return MK.delete(con, vid)
+    if t == "my_todo": return MT.apply_action(con, vid, ev.get("text") or "{}")
     if t == "signup": return AU.apply_signup(con, json.loads(ev.get("text") or "{}"))
     if t == "login": return AU.apply_login(con, json.loads(ev.get("text") or "{}"))
     return False, f"알 수 없는 종류 {t}"

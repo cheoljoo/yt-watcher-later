@@ -11,7 +11,7 @@ import db as D
 DIR = pathlib.Path(os.environ.get("YT_INBOX_DIR", pathlib.Path(__file__).resolve().parent / "data" / "inbox"))
 CUR = DIR / "current.jsonl"
 NAME = re.compile(r"^inbox-[0-9T:-]+-[0-9a-f]+\.jsonl$")
-TYPES = ("opinion", "action", "action_comment", "action_done", "opinion_action", "opinion_action_comment", "opinion_action_done", "star", "check_star", "comment", "comment_ai", "action_report", "action_report_status", "marker", "marker_delete", "signup", "login")
+TYPES = ("opinion", "action", "action_comment", "action_done", "opinion_action", "opinion_action_comment", "opinion_action_done", "star", "check_star", "comment", "comment_ai", "action_report", "action_report_status", "marker", "marker_delete", "my_todo", "signup", "login")
 
 
 class _Lock:

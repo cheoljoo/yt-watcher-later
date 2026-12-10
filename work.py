@@ -15,15 +15,15 @@ import argparse, datetime, hashlib, json, pathlib, shutil, sys
 from jsonschema import Draft202012Validator
 import db as D
 import main as M
-import opinions as OP, indicators as I, autocheck as A, events as EVT, daynews as DN, rich as RICH, comments as CM, report, export_json, linkfix
+import opinions as OP, indicators as I, autocheck as A, events as EVT, daynews as DN, rich as RICH, comments as CM, mytodo as MT, report, export_json, linkfix
 from analyze import SCHEMA as VIDEO_SCHEMA, build_request, CATEGORIES
 import track as TRACK
 from fetcher import collect_many, write_log
 
 W = pathlib.Path("data/_work")
 COL, TASKS, INP, SCH, STATE = W / "col", W / "tasks", W / "in", W / "schema", W / "state.json"
-STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "daynews", "check", "checkfill", "opinion", "comment", "events", "rich"]
-SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "daynews": DN.SCHEMA, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "comment": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
+STAGES = ["video", "track", "enrich", "map", "meaning", "phase", "daynews", "check", "checkfill", "opinion", "comment", "mytodo", "events", "rich"]
+SCHEMAS = {"video": VIDEO_SCHEMA, "track": TRACK.SCHEMA, "enrich": I.ENRICH, "map": I.MAP, "meaning": I.MEANING, "phase": I.PHASE, "daynews": DN.SCHEMA, "check": A.SCHEMA, "checkfill": A.FILL_SCHEMA, "opinion": OP.SCHEMA, "comment": OP.SCHEMA, "mytodo": OP.SCHEMA, "events": EVT.SCHEMA, "rich": RICH.SCHEMA}
 MAX_TRANSCRIPT = 60000      # 자막이 이보다 길면 앞·뒤만 남김(컨텍스트 보호). 중앙값은 약 9천자.
 cfg = M.cfg
 import os
@@ -152,6 +152,10 @@ def gen_comment(con, st):
     for page, rows in by.items():
         for ch in chunks(rows, CM.CHUNK): write_task("comment", [r["id"] for r in ch], CM.PROMPT, CM.task_body(page, ch))
 
+def gen_mytodo(con, st):
+    rows = [r for r in MT.pending(con) if r["id"] not in tried(st, "mytodo")]
+    for ch in chunks(rows, 3): write_task("mytodo", [r["id"] for r in ch], MT.PROMPT, "\n".join(MT.task_line(r) for r in ch))
+
 def gen_events(con, st):
     """지표 추이의 중요한 날(붉은 점·검정 점·보라 띠) 앞뒤 1주일의 큰 일 — 아직 조사하지 않은 주를 웹 검색으로 채운다(하루 최대 EVT.PER_RUN 주)."""
     if st.get("events_gen") == D.today(): return                      # 하루 한 번만 계산(지표 추이 계산이 무겁다)
@@ -166,7 +170,7 @@ def gen_rich(con, st):
     if "rich" in tried(st, "rich") or not RICH.need_today(con): return
     write_task("rich", ["rich"], RICH.prompt(con), RICH.task_body(con))
 
-GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "daynews": gen_daynews, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "comment": gen_comment, "events": gen_events, "rich": gen_rich}
+GEN = {"video": gen_video, "track": gen_track, "enrich": gen_enrich, "map": gen_map, "meaning": gen_meaning, "phase": gen_phase, "daynews": gen_daynews, "check": gen_check, "checkfill": gen_checkfill, "opinion": gen_opinion, "comment": gen_comment, "mytodo": gen_mytodo, "events": gen_events, "rich": gen_rich}
 
 
 # ── 명령 ────────────────────────────────────────────────────────
@@ -277,6 +281,7 @@ def cmd_submit(a):
     elif kind == "phase": I.apply_phase(con, data); msg = f"매크로 위치 {data['phase_index']}"
     elif kind == "opinion": msg = f"AI 의견 {OP.apply_ai(con, data['items'])}건"
     elif kind == "comment": msg = f"댓글 AI 응답 {CM.apply_ai(con, data['items'])}건"
+    elif kind == "mytodo": msg = f"개인 할 일 AI 검토 {MT.apply_ai(con, data['items'])}건"
     elif kind == "checkfill": msg = f"예상 맞을 때/틀릴 때 {A.apply_fill(con, data['items'])}건"
     elif kind == "check": msg = f"자동 판정 {A.apply(con, data['items'])}건"
     elif kind == "rich": msg = f"부자들 투자 방법 {RICH.apply(con, data)}건"

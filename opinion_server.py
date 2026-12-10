@@ -6,7 +6,7 @@
 예전 공유 토큰(X-Token, ~/.config/yt-watcher-later/token)은 꺼져 있다 — 환경변수 YTWL_LEGACY_TOKEN=1 로만 다시 켠다.   실행: uv run opinion_server.py"""
 import hmac, json, os, pathlib, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import auth as A, db as D, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK, inbox, role
+import auth as A, db as D, opinions as O, comments as C, action_report as AR, checkstar as CS, markers as MK, mytodo as MT, inbox, role
 
 PORT = int(os.environ.get("OPINION_PORT", "8650"))
 GETS = {"/opinions": O.all_json, "/actions": O.actions_json, "/opinion_actions": O.opinion_actions_json, "/stars": O.stars_json, "/check_stars": CS.stars_json, "/action_reports": AR.all_json, "/markers": MK.all_json}
@@ -27,6 +27,7 @@ POSTS = {
     "/comment_ai": ("comment_ai", lambda c, v, t, on: C.request_ai(c, v)),                      # v=댓글 id
     "/marker": ("marker", lambda c, v, t, on: MK.save(c, v, t)),                                 # v=item_key(생성) 또는 빈 문자열(색 변경)
     "/marker_delete": ("marker_delete", lambda c, v, t, on: MK.delete(c, v)),                    # v=marker id
+    "/my_todo": ("my_todo", lambda c, v, t, on: MT.apply_action(c, v, t)),                       # v=add|done|reopen|due|edit|delete
 }
 TOKEN_FILE = pathlib.Path.home() / ".config" / "yt-watcher-later" / "token"
 LEGACY_TOKEN = os.environ.get("YTWL_LEGACY_TOKEN") == "1"       # 예전 공유 토큰 인증. 기본 꺼짐(로그인으로 대체)
@@ -60,6 +61,8 @@ class H(BaseHTTPRequestHandler):
         except Exception: return self._send(400, {"ok": False, "message": "요청 형식이 잘못됐습니다"})
         info = A.info_of(self.headers, self.client_address[0], d.get("client"))
         tok, sec = A.parse_cookie(self.headers.get("Cookie")), self._secure()
+        if path == "/my_todo" and vid == "ai_request" and not (user and user.get("is_paid")):
+            return self._send(403, {"ok": False, "message": "paid 계정에서만 AI 의뢰를 사용할 수 있습니다"})
         con = D.connect()
         try:
             def ship(etype, key, rec): self._to_inbox(etype, key, text=json.dumps(rec, ensure_ascii=False), ts=rec["log"]["ts"])
@@ -67,7 +70,7 @@ class H(BaseHTTPRequestHandler):
                 u, rec = A.cookie_login(con, info, tok)
                 if not u: return self._send(200, {"ok": True, "logged_in": False})
                 ship("login", rec["log"]["id"], rec)
-                return self._send(200, {"ok": True, "logged_in": True, "email": u["email"], "is_super": bool(u.get("is_super"))}, cookie=A.cookie_header(tok, sec))      # 쿠키 수명을 다시 늘린다
+                return self._send(200, {"ok": True, "logged_in": True, "email": u["email"], "is_super": bool(u.get("is_super")), "plan": u.get("plan", "unpaid"), "is_paid": bool(u.get("is_paid"))}, cookie=A.cookie_header(tok, sec))      # 쿠키 수명을 다시 늘린다
             if path == "/logout":
                 rec = A.logout(con, info, tok)
                 if rec: ship("login", rec["log"]["id"], rec)
@@ -78,7 +81,8 @@ class H(BaseHTTPRequestHandler):
                 ok, msg, token_, rec, new = A.google_login(con, info, claims)
                 ship("signup" if new else "login", rec["account"]["id"] if new else rec["log"]["id"], rec)
                 em = A._norm(claims["email"])
-                return self._send(200, {"ok": True, "message": msg, "email": em, "is_super": A.is_super_email(con, em)}, cookie=A.cookie_header(token_, sec))
+                paid = A.is_paid_email(con, em)
+                return self._send(200, {"ok": True, "message": msg, "email": em, "is_super": A.is_super_email(con, em), "plan": "paid" if paid else "unpaid", "is_paid": paid}, cookie=A.cookie_header(token_, sec))
             fn = A.signup if path == "/signup" else A.login
             ok, msg, token_, rec = fn(con, info, d.get("email"), d.get("password"))
             if rec:
@@ -86,7 +90,8 @@ class H(BaseHTTPRequestHandler):
                 else: ship("login", rec["log"]["id"], rec)
             if not ok: return self._send(401 if path == "/login" else 409, {"ok": False, "message": msg})
             em = A._norm(d.get("email"))
-            self._send(200, {"ok": True, "message": msg, "email": em, "is_super": A.is_super_email(con, em)}, cookie=A.cookie_header(token_, sec))
+            paid = A.is_paid_email(con, em)
+            self._send(200, {"ok": True, "message": msg, "email": em, "is_super": A.is_super_email(con, em), "plan": "paid" if paid else "unpaid", "is_paid": paid}, cookie=A.cookie_header(token_, sec))
         finally: con.close()
 
     def do_GET(self):
@@ -96,6 +101,13 @@ class H(BaseHTTPRequestHandler):
             try: return self._send(200, C.rows(con, urllib.parse.unquote(p[len("/comments/"):])))
             finally: con.close()
         if p == "/auth_config": return self._send(200, {"google_client_id": A.google_client_id()})
+        if p == "/my_todos":                   # 개인 할 일: 로그인한 본인 계정의 항목만 반환
+            con = D.connect()
+            try:
+                user = A.user_of(con, A.parse_cookie(self.headers.get("Cookie")))
+                if not user: return self._send(401, {"ok": False, "login_required": True, "message": "로그인이 필요합니다"})
+                return self._send(200, MT.list_json(con, user["id"]))
+            finally: con.close()
         if p not in GETS: return self._send(404, {"ok": False, "message": "not found"})
         con = D.connect()
         try: self._send(200, GETS[p](con))
@@ -124,7 +136,17 @@ class H(BaseHTTPRequestHandler):
                 if not payload.get("mid"): payload["mid"] = uuid.uuid4().hex
                 payload["uid"] = user["id"] if user else None
                 text = json.dumps(payload, ensure_ascii=False)
+            elif path == "/my_todo" and vid == "add":
+                payload = json.loads(text or "{}")
+                if not payload.get("tid"): payload["tid"] = uuid.uuid4().hex
+                if not payload.get("td_code") and user:
+                    c2 = D.connect()
+                    try: payload["td_code"] = MT._next_code(c2, user["id"])
+                    finally: c2.close()
+                text = json.dumps(payload, ensure_ascii=False)
         except Exception: return self._send(400, {"ok": False, "message": "요청 형식이 잘못됐습니다"})
+        if path == "/my_todo" and vid == "ai_request" and not (user and user.get("is_paid")):
+            return self._send(403, {"ok": False, "message": "paid 계정에서만 AI 의뢰를 사용할 수 있습니다"})
         con = D.connect()
         try:
             etype, apply = POSTS[path]

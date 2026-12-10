@@ -76,6 +76,7 @@ def who_of_checks(con):
 COOKIE = "ytwl_session"
 COOKIE_AGE = 400 * 24 * 3600           # 브라우저가 허용하는 최대(약 400일). 요청마다 다시 보내 늘린다
 SUPER_EMAILS = {"cheoljoo@gmail.com"}  # 가입 시 자동으로 super user(모든 Who 필터 보기) 권한을 주는 기본 이메일
+PAID_EMAILS = {"cheoljoo@gmail.com"}   # 가입 시 자동으로 paid 등급(AI 의뢰 가능) 을 주는 기본 이메일
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$")
 MIN_PW, MAX_PW = 8, 200
 KEEP_HEADERS = ("User-Agent", "Accept-Language", "Accept-Encoding", "Referer", "Origin", "Host", "X-Forwarded-For", "X-Forwarded-Proto",
@@ -140,8 +141,9 @@ def apply_signup(con, rec):
     a, s, lg = dict(rec["account"]), rec.get("session"), rec.get("log")
     a.setdefault("provider", "password"); a.setdefault("google_sub", None)
     a.setdefault("is_super", 1 if _norm(a.get("email")) in SUPER_EMAILS else 0)
-    con.execute("""INSERT OR IGNORE INTO accounts(id,email,pw_hash,created_at,signup_ip,signup_forwarded,signup_ua,signup_lang,signup_referer,signup_origin,signup_host,signup_info,provider,google_sub,is_super)
-                   VALUES(:id,:email,:pw_hash,:created_at,:signup_ip,:signup_forwarded,:signup_ua,:signup_lang,:signup_referer,:signup_origin,:signup_host,:signup_info,:provider,:google_sub,:is_super)""", a)
+    a.setdefault("plan", "paid" if _norm(a.get("email")) in PAID_EMAILS else "unpaid")
+    con.execute("""INSERT OR IGNORE INTO accounts(id,email,pw_hash,created_at,signup_ip,signup_forwarded,signup_ua,signup_lang,signup_referer,signup_origin,signup_host,signup_info,provider,google_sub,is_super,plan)
+                   VALUES(:id,:email,:pw_hash,:created_at,:signup_ip,:signup_forwarded,:signup_ua,:signup_lang,:signup_referer,:signup_origin,:signup_host,:signup_info,:provider,:google_sub,:is_super,:plan)""", a)
     apply_login(con, {"session": s, "log": lg})
     return True, "계정을 반영했습니다"
 
@@ -276,11 +278,26 @@ def set_super(con, email, on=True):
     return True, f"{em} -> super={'ON' if on else 'OFF'}"
 
 
+def is_paid_email(con, email):
+    r = con.execute("SELECT plan FROM accounts WHERE email=?", (_norm(email),)).fetchone()
+    return bool(r and r["plan"] == "paid")
+
+
+def set_plan(con, email, plan):
+    """계정 등급(paid|unpaid)을 바꾼다. 반환 (ok, 메시지)."""
+    if plan not in ("paid", "unpaid"): return False, "paid 또는 unpaid 만 지정할 수 있습니다"
+    em = _norm(email)
+    cur = con.execute("UPDATE accounts SET plan=? WHERE email=?", (plan, em))
+    con.commit()
+    if not cur.rowcount: return False, f"가입된 계정이 없습니다: {em}"
+    return True, f"{em} -> plan={plan}"
+
+
 def user_of(con, token):
-    """쿠키 값 → {"id","email","is_super"} 또는 None."""
+    """쿠키 값 → {"id","email","is_super","plan","is_paid"} 또는 None."""
     if not token: return None
-    r = con.execute("SELECT a.id, a.email, COALESCE(a.is_super, 0) AS is_super FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=?", (_hash_token(token),)).fetchone()
-    return {"id": r["id"], "email": r["email"], "is_super": bool(r["is_super"])} if r else None
+    r = con.execute("SELECT a.id, a.email, COALESCE(a.is_super, 0) AS is_super, COALESCE(a.plan, 'unpaid') AS plan FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=?", (_hash_token(token),)).fetchone()
+    return {"id": r["id"], "email": r["email"], "is_super": bool(r["is_super"]), "plan": r["plan"], "is_paid": r["plan"] == "paid"} if r else None
 
 
 def cookie_login(con, info, token):
@@ -304,7 +321,7 @@ def logout(con, info, token):
 # ── 브라우저: 로그인 창 + 쓰기 요청 도우미 (여러 페이지의 JS 가 같은 것을 쓴다. 한 페이지에 여러 번 들어가도 한 번만 동작) ──
 JS = r"""<script>(function(){
 if(window.ytwlFetch)return;
-var API=location.pathname.indexOf('/action_reports/')>=0?'../api/':'api/',me=null,isSuper=false,chip=null,dlg=null,gid=null;
+var API=location.pathname.indexOf('/action_reports/')>=0?'../api/':'api/',me=null,isSuper=false,isPaid=false,chip=null,dlg=null,gid=null;
 function cfg(){if(gid!==null)return Promise.resolve(gid);return fetch(API+'auth_config').then(function(r){return r.ok?r.json():{}}).then(function(j){gid=j.google_client_id||'';return gid}).catch(function(){return ''})}
 function loadG(cb){if(window.google&&google.accounts&&google.accounts.id)return cb();var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=cb;document.head.appendChild(s)}
 function client(){var n=navigator,o={};try{o.tz=Intl.DateTimeFormat().resolvedOptions().timeZone}catch(x){}
@@ -321,7 +338,8 @@ function syncWho(reset){
  });
 }
 window.ytwlSyncWho=syncWho;
-function paint(){if(!chip)return;chip.textContent=me?('👤 '+me+(isSuper?' ★':'')+' · 로그아웃'):'🔑 로그인';chip.title=me?'누르면 이 브라우저에서 로그아웃합니다':'입력(저장)하려면 로그인하세요';syncWho()}
+function paint(){if(!chip)return;chip.textContent=me?('👤 '+me+(isSuper?' ★':'')+(isPaid?'':' (무료)')+' · 로그아웃'):'🔑 로그인';chip.title=me?'누르면 이 브라우저에서 로그아웃합니다':'입력(저장)하려면 로그인하세요';syncWho();
+ try{document.dispatchEvent(new CustomEvent('ytwl-auth',{detail:{email:me,is_super:isSuper,is_paid:isPaid}}))}catch(x){}}
 function mk(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e}
 function open(){return new Promise(function(done){
  if(dlg)dlg.remove();var mode='login';
@@ -336,7 +354,7 @@ function open(){return new Promise(function(done){
  tl.onclick=function(){setMode('login')};ts.onclick=function(){setMode('signup')};tl.type=ts.type=ok.type=no.type='button';
  gb.style.cssText='display:flex;justify-content:center;margin:10px 0 2px;min-height:0';sep.style.cssText='display:none;text-align:center;color:#888;font-size:12px;margin:4px 0';
  function close(r){bg.remove();dlg=null;done(r)}
- function fin(r){ok.disabled=false;if(r[1].ok){me=r[1].email;isSuper=!!r[1].is_super;paint();close(true)}else{msg.style.color='#c92a2a';msg.textContent=r[1].message||'실패했습니다'}}
+ function fin(r){ok.disabled=false;if(r[1].ok){me=r[1].email;isSuper=!!r[1].is_super;isPaid=!!r[1].is_paid;paint();close(true)}else{msg.style.color='#c92a2a';msg.textContent=r[1].message||'실패했습니다'}}
  cfg().then(function(id){if(!id)return;loadG(function(){try{google.accounts.id.initialize({client_id:id,callback:function(c){msg.style.color='#555';msg.textContent='Google 확인 중…';post(API+'google',{credential:c.credential,client:client()}).then(fin).catch(function(){msg.style.color='#c92a2a';msg.textContent='서버에 연결하지 못했습니다'})}});
   google.accounts.id.renderButton(gb,{theme:'outline',size:'large',text:'continue_with',width:280,locale:'ko'});sep.style.display='block'}catch(x){}})});
  no.onclick=function(){close(false)};
@@ -349,8 +367,8 @@ function open(){return new Promise(function(done){
 window.ytwlFetch=function(url,body,again){return post(url,body).then(function(p){
  if(p[0]==401&&!again)return open().then(function(ok){return ok?window.ytwlFetch(url,body,true):[401,{ok:false,message:'로그인이 필요합니다'}]});return p})};
 function boot(){chip=mk('button','','');chip.type='button';chip.style.cssText='position:fixed;left:8px;bottom:8px;z-index:99999;font-size:12px;padding:3px 8px;opacity:.7;border-radius:12px;border:1px solid #8885;background:#fffc;color:#333;cursor:pointer';
- chip.onclick=function(){if(me){post(API+'logout',{}).then(function(){me=null;isSuper=false;paint()})}else open()};document.body.appendChild(chip);paint();
- post(API+'session',{client:client()}).then(function(r){if(r[1]&&r[1].logged_in){me=r[1].email;isSuper=!!r[1].is_super;paint()}
+ chip.onclick=function(){if(me){post(API+'logout',{}).then(function(){me=null;isSuper=false;isPaid=false;paint()})}else open()};document.body.appendChild(chip);paint();
+ post(API+'session',{client:client()}).then(function(r){if(r[1]&&r[1].logged_in){me=r[1].email;isSuper=!!r[1].is_super;isPaid=!!r[1].is_paid;paint()}
   else if(r[1]&&r[1].ok){var d=false;try{d=sessionStorage.getItem('ytwl_skip')}catch(x){}if(!d)open().then(function(ok){if(!ok)try{sessionStorage.setItem('ytwl_skip','1')}catch(x){}})}}).catch(function(){})}      // 로그인이 안 된 첫 방문이면 로그인 창을 띄운다(닫으면 이 탭에서는 다시 안 묻는다)      // 쿠키로 들어온 것도 로그인 기록
 if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
 })();</script>"""
@@ -364,7 +382,10 @@ if __name__ == "__main__":
         if len(a) >= 2 and a[0] in ("super", "unsuper"):
             ok, msg = set_super(con, a[1], a[0] == "super")
             print(msg); sys.exit(0 if ok else 1)
-        for r in con.execute("SELECT email, COALESCE(is_super,0) AS s, provider, created_at FROM accounts ORDER BY created_at"):
-            print(f"{r['email']}\tsuper={r['s']}\t{r['provider'] or 'password'}\t{r['created_at']}")
+        if len(a) >= 2 and a[0] in ("paid", "unpaid"):
+            ok, msg = set_plan(con, a[1], a[0])
+            print(msg); sys.exit(0 if ok else 1)
+        for r in con.execute("SELECT email, COALESCE(is_super,0) AS s, COALESCE(plan,'unpaid') AS p, provider, created_at FROM accounts ORDER BY created_at"):
+            print(f"{r['email']}\tsuper={r['s']}\tplan={r['p']}\t{r['provider'] or 'password'}\t{r['created_at']}")
     finally:
         con.close()

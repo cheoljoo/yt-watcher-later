@@ -105,6 +105,13 @@ CREATE TABLE IF NOT EXISTS input_log(         -- 누가(account_id) 어떤 입�
   id TEXT PRIMARY KEY, ts TEXT, account_id TEXT, email TEXT, type TEXT, vid TEXT, ip TEXT, forwarded TEXT, ua TEXT, referer TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_input_log_acct ON input_log(account_id, ts);
+CREATE TABLE IF NOT EXISTS personal_todos(    -- 개인별 할 일(mytodo.py): 로그인한 계정(account_id)만 조회·수정
+  id TEXT PRIMARY KEY, account_id TEXT NOT NULL, td_code TEXT, title TEXT NOT NULL, body TEXT, tags TEXT,
+  status TEXT DEFAULT 'open', due TEXT, registered_by TEXT, registered_at TEXT,
+  completed_by TEXT, completed_at TEXT, completed_via TEXT, done_memo TEXT, updated_at TEXT,
+  ai_requested INTEGER DEFAULT 0, ai_requested_at TEXT, ai_reply TEXT, ai_llm TEXT, ai_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_personal_todos_acct ON personal_todos(account_id, status, due);
 CREATE INDEX IF NOT EXISTS idx_runs_video ON analysis_runs(video_id);
 CREATE INDEX IF NOT EXISTS idx_checks_due ON checks(status, check_date);
 CREATE INDEX IF NOT EXISTS idx_videos_date ON videos(processed_date);
@@ -129,6 +136,12 @@ def connect():
     if "is_super" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
         db.execute("ALTER TABLE accounts ADD COLUMN is_super INTEGER DEFAULT 0")
         db.execute("UPDATE accounts SET is_super=1 WHERE lower(email)='cheoljoo@gmail.com'")
+    if "plan" not in {r[1] for r in db.execute("PRAGMA table_info(accounts)")}:
+        db.execute("ALTER TABLE accounts ADD COLUMN plan TEXT DEFAULT 'unpaid'")
+        db.execute("UPDATE accounts SET plan='paid' WHERE lower(email)='cheoljoo@gmail.com'")
+    pt_cols = {r[1] for r in db.execute("PRAGMA table_info(personal_todos)")}
+    for name, typ in (("ai_requested", "INTEGER DEFAULT 0"), ("ai_requested_at", "TEXT"), ("ai_reply", "TEXT"), ("ai_llm", "TEXT"), ("ai_at", "TEXT")):
+        if name not in pt_cols: db.execute(f"ALTER TABLE personal_todos ADD COLUMN {name} {typ}")
     icols = {r[1] for r in db.execute("PRAGMA table_info(indicators)")}
     for name in ("source", "symbol", "mapped_at", "alias_of", "enrich_llm", "map_llm"):
         if name not in icols: db.execute(f"ALTER TABLE indicators ADD COLUMN {name} TEXT")
