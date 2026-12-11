@@ -4,13 +4,27 @@
 - 정적 HTML 에는 개인 데이터를 넣지 않고, 로그인 쿠키가 있을 때만 GET /my_todos 에서 본인 항목을 받아 그린다.
 - 기존 llm_wiki/todo 의 todos.md · todo_done.md 는 import_llm_wiki() 로 DB 에 적재한다.
 """
-import json, pathlib, re, uuid
+import calendar, datetime, json, pathlib, re, uuid
 import auth as AUTH
 import db as D
 import opinions as OPN
 
 ITEM_RE = re.compile(r"^## (TD-\d{4}): (.*)$")
 SRC_DIR = pathlib.Path("/home/cheoljoo/code/llm_wiki/todo")
+
+
+def _add_months(ymd_str, months):
+    """예정 완료일(YYYY-MM-DD) 기준으로 months 개월을 더한다(없으면 오늘 기준). 월말 날짜 보정 포함."""
+    base = datetime.date.fromisoformat(ymd_str) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(ymd_str or "")) else datetime.date.today()
+    m0 = base.month - 1 + months
+    y, m = base.year + m0 // 12, m0 % 12 + 1
+    d = min(base.day, calendar.monthrange(y, m)[1])
+    return datetime.date(y, m, d).isoformat()
+
+
+def _parse_months(val):
+    try: return max(0, min(120, int(val or 0)))
+    except (TypeError, ValueError): return 0
 
 
 def _next_code(con, uid):
@@ -26,7 +40,7 @@ def list_json(con, uid):
     if not uid: return []
     return [dict(r) for r in con.execute(
         "SELECT id, td_code, title, body, tags, status, due, registered_by, registered_at, completed_by, completed_at, completed_via, done_memo, updated_at, "
-        "COALESCE(ai_requested,0) AS ai_requested, ai_requested_at, ai_reply, ai_llm, ai_at "
+        "COALESCE(ai_requested,0) AS ai_requested, ai_requested_at, ai_reply, ai_llm, ai_at, COALESCE(repeat_months,0) AS repeat_months "
         "FROM personal_todos WHERE account_id=? ORDER BY status='done', CASE WHEN due IS NULL OR due='' THEN 1 ELSE 0 END, due, registered_at DESC",
         (uid,))]
 
@@ -53,12 +67,13 @@ def apply_action(con, op, payload_json):
         code = str(d.get("td_code") or "") or _next_code(con, uid)
         body = str(d.get("body") or "").strip()[:10000]
         tags = str(d.get("tags") or "").strip()[:300]
+        rep = _parse_months(d.get("repeat_months"))
         con.execute(
-            """INSERT OR IGNORE INTO personal_todos(id,account_id,td_code,title,body,tags,status,due,registered_by,registered_at,updated_at)
-               VALUES(?,?,?,?,?,?,'open',?,?,?,?)""",
-            (tid, uid, code, title, body, tags, due, email, now, now))
+            """INSERT OR IGNORE INTO personal_todos(id,account_id,td_code,title,body,tags,status,due,registered_by,registered_at,updated_at,repeat_months)
+               VALUES(?,?,?,?,?,?,'open',?,?,?,?,?)""",
+            (tid, uid, code, title, body, tags, due, email, now, now, rep))
         con.commit()
-        return True, f"{code} 등록했습니다"
+        return True, f"{code} 등록했습니다" + (f" (매 {rep}개월 반복)" if rep else "")
 
     tid = str(d.get("tid") or "").strip()
     row = con.execute("SELECT * FROM personal_todos WHERE id=? AND account_id=?", (tid, uid)).fetchone()
@@ -68,8 +83,26 @@ def apply_action(con, op, payload_json):
         memo = str(d.get("memo") or "").strip()[:5000]
         con.execute("UPDATE personal_todos SET status='done', completed_by=?, completed_at=?, completed_via='web', done_memo=?, updated_at=? WHERE id=? AND account_id=?",
                     (email, now, memo, now, tid, uid))
+        rep = _parse_months(row["repeat_months"])
+        extra = ""
+        if rep > 0:
+            next_due = _add_months(row["due"], rep)
+            ntid = str(d.get("next_tid") or "")
+            if not re.fullmatch(r"[0-9a-f]{32}", ntid): ntid = uuid.uuid4().hex
+            ncode = str(d.get("next_code") or "") or _next_code(con, uid)
+            con.execute(
+                """INSERT OR IGNORE INTO personal_todos(id,account_id,td_code,title,body,tags,status,due,registered_by,registered_at,updated_at,repeat_months)
+                   VALUES(?,?,?,?,?,?,'open',?,?,?,?,?)""",
+                (ntid, uid, ncode, row["title"], row["body"] or "", row["tags"] or "", next_due, email, now, now, rep))
+            extra = f" · 다음 반복 {ncode} (마감 {next_due}) 등록됨"
         con.commit()
-        return True, f"{row['td_code'] or ''} 완료 처리했습니다".strip()
+        return True, f"{row['td_code'] or ''} 완료 처리했습니다{extra}".strip()
+
+    if op == "repeat":
+        rep = _parse_months(d.get("months"))
+        con.execute("UPDATE personal_todos SET repeat_months=?, updated_at=? WHERE id=? AND account_id=?", (rep, now, tid, uid))
+        con.commit()
+        return True, (f"매 {rep}개월 반복으로 설정했습니다" if rep else "반복을 해제했습니다")
 
     if op == "reopen":
         con.execute("UPDATE personal_todos SET status='open', completed_by=NULL, completed_at=NULL, completed_via=NULL, updated_at=? WHERE id=? AND account_id=?",
@@ -213,6 +246,7 @@ CSS = """<style>
 .mt-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
 .mt-btns button,.mt-form button{font:inherit;font-size:12.5px;padding:4px 11px;border-radius:8px;border:1px solid var(--bd);background:transparent;color:inherit;cursor:pointer}
 .mt-btns button.pri,.mt-form button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.mt-btns button.rep-on,.mt-form button.on,.chip.rep-on{background:#7048e8;border-color:#7048e8;color:#fff;font-weight:600}
 .mt-btns button.del{border-color:#e03131;color:#e03131}
 .mt-form input,.mt-form textarea{width:100%;box-sizing:border-box;font:inherit;padding:6px 9px;margin:4px 0;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg)}
 @media(prefers-color-scheme:dark){.mt-memo{background:rgba(47,158,68,.15)}.mt-due.over{background:#8c4a00;color:#ffe0b2}.mt-due.soon{background:#665c00;color:#fff9c4}}
@@ -281,6 +315,7 @@ function render(){
   var dueBtn=el('button','mt-due'+(dc?' '+dc:''),r.due?('📅 마감 '+dueText(r.due)):'📅 마감 없음');
   dueBtn.type='button';dueBtn.title='누르면 마감일을 변경할 수 있습니다';
   hd.appendChild(dueBtn);
+  if(+r.repeat_months>0)hd.appendChild(el('span','chip rep-on','🔁 매 '+r.repeat_months+'개월'));
   if(r.tags)r.tags.split(',').forEach(function(t){if(t.trim())hd.appendChild(el('span','chip',t.trim()))});
   var tt=el('b','',r.title);tt.style.fontSize='15.5px';hd.appendChild(tt);
   card.appendChild(hd);
@@ -332,6 +367,24 @@ function render(){
    [ti,tg,bd,mm,ok,no].forEach(function(x){f.appendChild(x)});card.appendChild(f);
   };
   btns.appendChild(bEdit);
+  var bRep=el('button',+r.repeat_months>0?'rep-on':'','🔁 반복'+(+r.repeat_months>0?' ('+r.repeat_months+'개월)':''));
+  bRep.onclick=function(){
+   var f=card.querySelector('.mt-subform');if(f){f.remove();return}
+   f=el('div','mt-form mt-subform');
+   var lb=el('div','meta','반복 주기(개월, 0이면 이번이 마지막) — 완료 시 예정 완료일에 선택한 개월을 더해 새 할 일을 만듭니다.');
+   var row=el('div','');row.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0';
+   var inp=el('input');inp.type='number';inp.min=0;inp.max=120;inp.value=+r.repeat_months||0;inp.style.width='90px';
+   var qbtns=[];
+   function paintQ(){qbtns.forEach(function(b){b.classList.toggle('on',+inp.value===+b.dataset.m)})}
+   [1,2,3,6,12].forEach(function(n){var q=el('button','',n+'개월');q.type='button';q.dataset.m=n;q.onclick=function(){inp.value=n;paintQ()};qbtns.push(q);row.appendChild(q)});
+   inp.oninput=paintQ;paintQ();
+   var ok=el('button','pri','반복 저장'),off=el('button','','반복 끄기 (이번이 마지막)'),no=el('button','','닫기');
+   no.onclick=function(){f.remove()};
+   off.onclick=function(){msg.textContent='저장 중…';send('repeat',{tid:r.id,months:0},function(o,m){msg.textContent=(o?'✅ ':'❌ ')+m;if(o)load()})};
+   ok.onclick=function(){msg.textContent='저장 중…';send('repeat',{tid:r.id,months:+inp.value||0},function(o,m){msg.textContent=(o?'✅ ':'❌ ')+m;if(o)load()})};
+   f.appendChild(lb);row.insertBefore(inp,row.firstChild);f.appendChild(row);f.appendChild(ok);if(+r.repeat_months>0)f.appendChild(off);f.appendChild(no);card.appendChild(f);
+  };
+  btns.appendChild(bRep);
   var bDel=el('button','del','🗑️ 삭제');
   bDel.onclick=function(){if(!confirm('이 항목을 삭제할까요?'))return;msg.textContent='삭제 중…';send('delete',{tid:r.id},function(o,m){msg.textContent=(o?'✅ ':'❌ ')+m;if(o)load()})};
   btns.appendChild(bDel);
@@ -346,11 +399,11 @@ function render(){
  });
 }
 document.getElementById('mt-add-btn').onclick=function(){
- var ti=document.getElementById('mt-new-title'),du=document.getElementById('mt-new-due'),tg=document.getElementById('mt-new-tags'),bd=document.getElementById('mt-new-body'),m=document.getElementById('mt-add-msg');
+ var ti=document.getElementById('mt-new-title'),du=document.getElementById('mt-new-due'),tg=document.getElementById('mt-new-tags'),rp=document.getElementById('mt-new-rep'),bd=document.getElementById('mt-new-body'),m=document.getElementById('mt-add-msg');
  if(!ti.value.trim()){m.textContent='❌ 제목을 입력하세요';ti.focus();return}
  m.textContent='저장 중…';
- send('add',{title:ti.value,due:du.value,tags:tg.value,body:bd.value},function(o,msg){
-  m.textContent=(o?'✅ ':'❌ ')+msg;if(o){ti.value='';du.value='';tg.value='';bd.value='';load()}
+ send('add',{title:ti.value,due:du.value,tags:tg.value,repeat_months:+(rp&&rp.value)||0,body:bd.value},function(o,msg){
+  m.textContent=(o?'✅ ':'❌ ')+msg;if(o){ti.value='';du.value='';tg.value='';if(rp)rp.value='0';bd.value='';load()}
  });
 };
 document.getElementById('mt-login-btn').onclick=function(){var b=document.querySelector('button[title*="로그인"]');if(b)b.click()};
@@ -372,7 +425,8 @@ def build(con=None):
         "<div id=mt-app hidden>"
         "<details class='card mt-form'><summary><b>➕ 새 할 일 등록</b></summary>"
         "<input id=mt-new-title placeholder='할 일 제목 *'>"
-        "<div style='display:flex;gap:8px;flex-wrap:wrap'><label style='font-size:13px;color:var(--mu)'>마감일 <input id=mt-new-due type=date style='width:auto'></label>"
+        "<div style='display:flex;gap:8px;flex-wrap:wrap;align-items:center'><label style='font-size:13px;color:var(--mu)'>마감일 <input id=mt-new-due type=date style='width:auto'></label>"
+        "<label style='font-size:13px;color:var(--mu)'>🔁 반복 <select id=mt-new-rep style='width:auto'><option value=0>없음</option><option value=1>매 1개월</option><option value=2>매 2개월</option><option value=3>매 3개월</option><option value=6>매 6개월</option><option value=12>매 12개월</option></select></label>"
         "<input id=mt-new-tags placeholder='태그 (쉼표 구분, 선택)' style='flex:1;min-width:180px'></div>"
         "<textarea id=mt-new-body rows=2 placeholder='상세 내용 (선택)'></textarea>"
         "<button type=button id=mt-add-btn class=pri>등록</button> <span id=mt-add-msg class=meta></span></details>"

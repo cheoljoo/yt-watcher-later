@@ -40,9 +40,11 @@ def page(title, body, icon="▶️"):
     global _NOSC, _TREND_MAP
     _NOSC = _TREND_MAP = None
     checkstar.reset()
+    import auth as AUTH
     if "class='ck-star" in body: body += checkstar.ASSETS
     if "data-lgw" in body: body += chartlegend.ASSETS
-    return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}</style><main><div class=meta style='text-align:right'>🕒 만든 시각 {D.now().replace('T', ' ')}</div>{body}</main>{FLOAT}</html>"
+    if "window.ytwlFetch" not in body: body += AUTH.JS
+    return f"<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{e(title)}</title><link rel=icon type=image/svg+xml href='{favicon(icon)}'><style>{CSS}main{{visibility:hidden}}</style><main><div class=meta style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'><span id=ytwl-top-id></span><span>🕒 만든 시각 {D.now().replace('T', ' ')}</span></div>{body}</main>{FLOAT}</html>"
 
 def wd(day):
     """처리 이름(2026-12-07_0100-agy 또는 2026-12-07)의 요일 '(월)'. 날짜가 아니면 빈 문자열."""

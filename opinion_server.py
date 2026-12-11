@@ -136,13 +136,20 @@ class H(BaseHTTPRequestHandler):
                 if not payload.get("mid"): payload["mid"] = uuid.uuid4().hex
                 payload["uid"] = user["id"] if user else None
                 text = json.dumps(payload, ensure_ascii=False)
-            elif path == "/my_todo" and vid == "add":
+            elif path == "/my_todo" and vid in ("add", "done"):
                 payload = json.loads(text or "{}")
-                if not payload.get("tid"): payload["tid"] = uuid.uuid4().hex
-                if not payload.get("td_code") and user:
-                    c2 = D.connect()
-                    try: payload["td_code"] = MT._next_code(c2, user["id"])
-                    finally: c2.close()
+                if vid == "add":
+                    if not payload.get("tid"): payload["tid"] = uuid.uuid4().hex
+                    if not payload.get("td_code") and user:
+                        c2 = D.connect()
+                        try: payload["td_code"] = MT._next_code(c2, user["id"])
+                        finally: c2.close()
+                else:
+                    if not payload.get("next_tid"): payload["next_tid"] = uuid.uuid4().hex
+                    if not payload.get("next_code") and user:
+                        c2 = D.connect()
+                        try: payload["next_code"] = MT._next_code(c2, user["id"])
+                        finally: c2.close()
                 text = json.dumps(payload, ensure_ascii=False)
         except Exception: return self._send(400, {"ok": False, "message": "요청 형식이 잘못됐습니다"})
         if path == "/my_todo" and vid == "ai_request" and not (user and user.get("is_paid")):

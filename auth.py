@@ -338,38 +338,39 @@ function syncWho(reset){
  });
 }
 window.ytwlSyncWho=syncWho;
-function paint(){if(!chip)return;chip.textContent=me?('👤 '+me+(isSuper?' ★':'')+(isPaid?'':' (무료)')+' · 로그아웃'):'🔑 로그인';chip.title=me?'누르면 이 브라우저에서 로그아웃합니다':'입력(저장)하려면 로그인하세요';syncWho();
+function paint(){var m=document.querySelector('main');if(m)m.style.visibility=me?'visible':'hidden';
+ var top=document.getElementById('ytwl-top-id');if(top){top.textContent=me?('👤 '+me+(isSuper?' ★':'')+(isPaid?'':' (무료)')):'🔑 로그인';top.style.cursor='pointer';top.title=me?'누르면 로그아웃합니다':'누르면 로그인합니다';top.onclick=function(){if(me){post(API+'logout',{}).then(function(){me=null;isSuper=false;isPaid=false;paint();open()})}else open()}}
+ if(!chip)return;chip.textContent=me?('👤 '+me+(isSuper?' ★':'')+(isPaid?'':' (무료)')+' · 로그아웃'):'🔑 로그인';chip.title=me?'누르면 이 브라우저에서 로그아웃합니다':'입력(저장)하려면 로그인하세요';syncWho();
  try{document.dispatchEvent(new CustomEvent('ytwl-auth',{detail:{email:me,is_super:isSuper,is_paid:isPaid}}))}catch(x){}}
 function mk(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e}
 function open(){return new Promise(function(done){
  if(dlg)dlg.remove();var mode='login';
  var bg=mk('div'),box=mk('div'),h=mk('b','','🔑 로그인이 필요합니다'),tabs=mk('div'),tl=mk('button','','로그인'),ts=mk('button','','계정 만들기'),
-  em=mk('input'),pw=mk('input'),pw2=mk('input'),msg=mk('div'),ok=mk('button','','로그인'),no=mk('button','','닫기'),row=mk('div'),gb=mk('div'),sep=mk('div','','또는 이메일로');
- bg.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100000;display:flex;align-items:center;justify-content:center';
+  em=mk('input'),pw=mk('input'),pw2=mk('input'),msg=mk('div'),ok=mk('button','','로그인'),row=mk('div'),gb=mk('div'),sep=mk('div','','또는 이메일로');
+ bg.style.cssText='position:fixed;inset:0;background:var(--bg,#18181b);z-index:100000;display:flex;align-items:center;justify-content:center';
  box.style.cssText='background:#fff;color:#222;border-radius:10px;padding:16px 18px;width:min(92vw,340px);box-shadow:0 8px 30px rgba(0,0,0,.35);font:14px/1.5 sans-serif';
  [em,pw,pw2].forEach(function(i){i.style.cssText='display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:7px;font-size:14px'});
  em.type='email';em.placeholder='이메일 (예: name@example.com)';em.autocomplete='username';pw.type='password';pw.placeholder='비밀번호 (8자 이상)';pw2.type='password';pw2.placeholder='비밀번호 한 번 더';pw2.style.display='none';
  msg.style.cssText='min-height:1.4em;color:#c92a2a;font-size:13px';row.style.cssText='display:flex;gap:8px;justify-content:flex-end;margin-top:8px';tabs.style.cssText='margin:8px 0';
  function setMode(m){mode=m;tl.style.fontWeight=m=='login'?'700':'400';ts.style.fontWeight=m=='signup'?'700':'400';pw2.style.display=m=='signup'?'block':'none';ok.textContent=m=='login'?'로그인':'계정 만들기';pw.autocomplete=m=='login'?'current-password':'new-password';msg.textContent=''}
- tl.onclick=function(){setMode('login')};ts.onclick=function(){setMode('signup')};tl.type=ts.type=ok.type=no.type='button';
+ tl.onclick=function(){setMode('login')};ts.onclick=function(){setMode('signup')};tl.type=ts.type=ok.type='button';
  gb.style.cssText='display:flex;justify-content:center;margin:10px 0 2px;min-height:0';sep.style.cssText='display:none;text-align:center;color:#888;font-size:12px;margin:4px 0';
  function close(r){bg.remove();dlg=null;done(r)}
  function fin(r){ok.disabled=false;if(r[1].ok){me=r[1].email;isSuper=!!r[1].is_super;isPaid=!!r[1].is_paid;paint();close(true)}else{msg.style.color='#c92a2a';msg.textContent=r[1].message||'실패했습니다'}}
  cfg().then(function(id){if(!id)return;loadG(function(){try{google.accounts.id.initialize({client_id:id,callback:function(c){msg.style.color='#555';msg.textContent='Google 확인 중…';post(API+'google',{credential:c.credential,client:client()}).then(fin).catch(function(){msg.style.color='#c92a2a';msg.textContent='서버에 연결하지 못했습니다'})}});
   google.accounts.id.renderButton(gb,{theme:'outline',size:'large',text:'continue_with',width:280,locale:'ko'});sep.style.display='block'}catch(x){}})});
- no.onclick=function(){close(false)};
  ok.onclick=function(){var e=em.value.trim(),p=pw.value;if(!e||!p){msg.textContent='이메일과 비밀번호를 입력하세요';return}
   if(mode=='signup'&&p!==pw2.value){msg.textContent='비밀번호 두 개가 다릅니다';return}
   ok.disabled=true;msg.style.color='#555';msg.textContent='확인 중…';
   post(API+mode,{email:e,password:p,client:client()}).then(fin).catch(function(){ok.disabled=false;msg.style.color='#c92a2a';msg.textContent='서버에 연결하지 못했습니다'})};
  [em,pw,pw2].forEach(function(i){i.addEventListener('keydown',function(ev){if(ev.key==='Enter')ok.click()})});
- tabs.appendChild(tl);tabs.appendChild(ts);row.appendChild(no);row.appendChild(ok);[h,gb,sep,tabs,em,pw,pw2,msg,row].forEach(function(n){box.appendChild(n)});bg.appendChild(box);document.body.appendChild(bg);dlg=bg;setMode('login');em.focus()})}
+ tabs.appendChild(tl);tabs.appendChild(ts);row.appendChild(ok);[h,gb,sep,tabs,em,pw,pw2,msg,row].forEach(function(n){box.appendChild(n)});bg.appendChild(box);document.body.appendChild(bg);dlg=bg;setMode('login');em.focus()})}
 window.ytwlFetch=function(url,body,again){return post(url,body).then(function(p){
  if(p[0]==401&&!again)return open().then(function(ok){return ok?window.ytwlFetch(url,body,true):[401,{ok:false,message:'로그인이 필요합니다'}]});return p})};
 function boot(){chip=mk('button','','');chip.type='button';chip.style.cssText='position:fixed;left:8px;bottom:8px;z-index:99999;font-size:12px;padding:3px 8px;opacity:.7;border-radius:12px;border:1px solid #8885;background:#fffc;color:#333;cursor:pointer';
- chip.onclick=function(){if(me){post(API+'logout',{}).then(function(){me=null;isSuper=false;isPaid=false;paint()})}else open()};document.body.appendChild(chip);paint();
+ chip.onclick=function(){if(me){post(API+'logout',{}).then(function(){me=null;isSuper=false;isPaid=false;paint();open()})}else open()};document.body.appendChild(chip);paint();
  post(API+'session',{client:client()}).then(function(r){if(r[1]&&r[1].logged_in){me=r[1].email;isSuper=!!r[1].is_super;isPaid=!!r[1].is_paid;paint()}
-  else if(r[1]&&r[1].ok){var d=false;try{d=sessionStorage.getItem('ytwl_skip')}catch(x){}if(!d)open().then(function(ok){if(!ok)try{sessionStorage.setItem('ytwl_skip','1')}catch(x){}})}}).catch(function(){})}      // 로그인이 안 된 첫 방문이면 로그인 창을 띄운다(닫으면 이 탭에서는 다시 안 묻는다)      // 쿠키로 들어온 것도 로그인 기록
+  else open()}).catch(function(){open()})}      // 비로그인 시 닫기 없이 반드시 로그인/가입 창을 띄운다
 if(document.body)boot();else document.addEventListener('DOMContentLoaded',boot);
 })();</script>"""
 

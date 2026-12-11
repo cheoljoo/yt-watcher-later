@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS personal_todos(    -- 개인별 할 일(mytodo.py): �
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, td_code TEXT, title TEXT NOT NULL, body TEXT, tags TEXT,
   status TEXT DEFAULT 'open', due TEXT, registered_by TEXT, registered_at TEXT,
   completed_by TEXT, completed_at TEXT, completed_via TEXT, done_memo TEXT, updated_at TEXT,
-  ai_requested INTEGER DEFAULT 0, ai_requested_at TEXT, ai_reply TEXT, ai_llm TEXT, ai_at TEXT
+  ai_requested INTEGER DEFAULT 0, ai_requested_at TEXT, ai_reply TEXT, ai_llm TEXT, ai_at TEXT,
+  repeat_months INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_personal_todos_acct ON personal_todos(account_id, status, due);
 CREATE INDEX IF NOT EXISTS idx_runs_video ON analysis_runs(video_id);
@@ -140,7 +141,7 @@ def connect():
         db.execute("ALTER TABLE accounts ADD COLUMN plan TEXT DEFAULT 'unpaid'")
         db.execute("UPDATE accounts SET plan='paid' WHERE lower(email)='cheoljoo@gmail.com'")
     pt_cols = {r[1] for r in db.execute("PRAGMA table_info(personal_todos)")}
-    for name, typ in (("ai_requested", "INTEGER DEFAULT 0"), ("ai_requested_at", "TEXT"), ("ai_reply", "TEXT"), ("ai_llm", "TEXT"), ("ai_at", "TEXT")):
+    for name, typ in (("ai_requested", "INTEGER DEFAULT 0"), ("ai_requested_at", "TEXT"), ("ai_reply", "TEXT"), ("ai_llm", "TEXT"), ("ai_at", "TEXT"), ("repeat_months", "INTEGER DEFAULT 0")):
         if name not in pt_cols: db.execute(f"ALTER TABLE personal_todos ADD COLUMN {name} {typ}")
     icols = {r[1] for r in db.execute("PRAGMA table_info(indicators)")}
     for name in ("source", "symbol", "mapped_at", "alias_of", "enrich_llm", "map_llm"):
